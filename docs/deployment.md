@@ -380,6 +380,7 @@ docker compose --profile internal --profile public up -d
 | `INTERNAL_GRPC_KEY` | да | Ключ вызовов публичного сервиса во внутренний. Одинаковый на обоих серверах |
 | `BOOTSTRAP_ADMIN_PASSWORD` | при первом запуске | Пароль первого администратора |
 | `PUBLIC_BASE_URL` | да | Внешний HTTPS-адрес публичного сервиса |
+| `ADMIN_BASE_URL` | — | Адрес админки для сотрудников: ссылка на тикет `{ticket.url}` в текстах и HTTP-запросах правил (в правилах из Usedesk ею заменены ссылки на тикеты Usedesk). Не задан — ссылка пустая |
 | `TELEGRAM_UPDATES_MODE` | — | `webhook` (по умолчанию) или `polling` |
 | `TELEGRAM_PROXY_URL` | — | HTTP-прокси для выхода к api.telegram.org |
 | `PUBLIC_TRUSTED_PROXIES`, `INTERNAL_TRUSTED_PROXIES` | за прокси — да | Адреса прокси, которым верить в `X-Forwarded-For` |

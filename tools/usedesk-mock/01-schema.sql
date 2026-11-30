@@ -478,3 +478,53 @@ CREATE TABLE `trigger_actions` (
   PRIMARY KEY (`id`),
   KEY `trigger_id` (`trigger_id`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- Доп. поля тикета. ticket_field_options — DDL прода; ticket_fields и ticket_field_conditions — по разбору
+-- в docs/usedesk-migration.md (2.13), типы приближённые.
+CREATE TABLE `ticket_fields` (
+  `id` int unsigned NOT NULL AUTO_INCREMENT,
+  `company_id` int unsigned NOT NULL,
+  `ticket_field_type_id` int unsigned NOT NULL,
+  `name` varchar(255) COLLATE utf8mb4_unicode_ci NOT NULL,
+  `value` text COLLATE utf8mb4_unicode_ci,
+  `parent_field_id` int unsigned DEFAULT NULL,
+  `required` tinyint(1) NOT NULL DEFAULT '0',
+  `add_tag` tinyint(1) NOT NULL DEFAULT '1',
+  `add_filter` tinyint(1) NOT NULL DEFAULT '0',
+  `ticket_interface` tinyint(1) NOT NULL DEFAULT '1',
+  `hidden` tinyint(1) NOT NULL DEFAULT '0',
+  `api` tinyint(1) NOT NULL DEFAULT '0',
+  `mask` varchar(255) COLLATE utf8mb4_unicode_ci DEFAULT NULL,
+  `sort` int NOT NULL DEFAULT '0',
+  `active` tinyint(1) NOT NULL DEFAULT '1',
+  `deleted` tinyint(1) NOT NULL DEFAULT '0',
+  `created_at` timestamp NULL DEFAULT NULL,
+  `updated_at` timestamp NULL DEFAULT NULL,
+  PRIMARY KEY (`id`),
+  KEY `company_id` (`company_id`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE `ticket_field_options` (
+  `id` int unsigned NOT NULL AUTO_INCREMENT,
+  `ticket_field_id` int unsigned NOT NULL,
+  `value` varchar(255) COLLATE utf8mb4_unicode_ci DEFAULT NULL,
+  `created_at` timestamp NULL DEFAULT NULL,
+  `updated_at` timestamp NULL DEFAULT NULL,
+  `order` int unsigned NOT NULL DEFAULT '0',
+  `deleted_at` timestamp NULL DEFAULT NULL,
+  `hidden` tinyint(1) NOT NULL DEFAULT '0',
+  PRIMARY KEY (`id`),
+  KEY `ticket_field_id` (`ticket_field_id`),
+  KEY `ticket_field_id_order` (`ticket_field_id`,`order`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE `ticket_field_conditions` (
+  `id` int unsigned NOT NULL AUTO_INCREMENT,
+  `ticket_field_id` int unsigned NOT NULL,
+  `boolean` enum('and','or') COLLATE utf8mb4_unicode_ci NOT NULL DEFAULT 'and',
+  `target` varchar(255) COLLATE utf8mb4_unicode_ci NOT NULL,
+  `condition` varchar(255) COLLATE utf8mb4_unicode_ci DEFAULT NULL,
+  `value` text COLLATE utf8mb4_unicode_ci,
+  PRIMARY KEY (`id`),
+  KEY `ticket_field_id` (`ticket_field_id`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;

@@ -3,23 +3,29 @@ using System.Net;
 using System.Text.RegularExpressions;
 using Relayo.Core.Automation;
 using Relayo.Core.Conversations;
+using Relayo.Core.Fields;
 
 namespace Relayo.Internal.Usedesk;
 
 /// <summary>
 /// Что уже перенесено в Relayo: на это ссылаются условия и действия правил.
 /// <paramref name="Channels"/> — company_email_channels.id → ключ канала правил (widget:…, telegram:…, whatsapp:…);
-/// <paramref name="EmailChannels"/> — перенесённые почтовые каналы: условий по ним в правилах пока нет.
+/// <paramref name="EmailChannels"/> — перенесённые почтовые каналы: условий по ним в правилах пока нет;
+/// <paramref name="Fields"/> — перенесённые доп. поля (ticket_fields.id).
 /// </summary>
 public sealed record UsedeskRuleLookups(
     IReadOnlyDictionary<int, Guid> Users,
     IReadOnlyDictionary<int, Guid> Groups,
     IReadOnlyDictionary<int, string> Channels,
-    IReadOnlySet<int> EmailChannels)
+    IReadOnlySet<int> EmailChannels,
+    IReadOnlyDictionary<int, UsedeskFieldLink>? Fields = null)
 {
     public static readonly UsedeskRuleLookups Empty = new(new Dictionary<int, Guid>(), new Dictionary<int, Guid>(),
         new Dictionary<int, string>(), new HashSet<int>());
 }
+
+/// <summary>Перенесённое доп. поле: id в Relayo, тип и варианты (ticket_field_options.id → id варианта).</summary>
+public sealed record UsedeskFieldLink(Guid Id, TicketFieldType Type, IReadOnlyDictionary<int, Guid> Options);
 
 /// <summary>
 /// Правило Usedesk в виде правила Relayo. <paramref name="Missing"/> — что не перенесено: тогда правило выключено,
@@ -172,6 +178,40 @@ public static partial class UsedeskRuleMapping
                     : (new RuleTrigger("ticket_assigned"), new RuleCondition("assignee", "eq", user), null);
             }
 
+            // Смена доп. поля: событие «изменилось поле» и, если задано, условие «поле = новое значение».
+            case "ticket_changed" when condition.StartsWith(FieldPrefix, StringComparison.Ordinal):
+            {
+                if (!IsAny(e.Value))
+                    return (null, null, Unsupported("Relayo cannot check the previous value of a field"));
+                var (field, problem) = Field(condition, lookups);
+                if (field is null)
+                    return (null, null, Unsupported(problem!));
+                notes.Add("Field event: Relayo fires it when an agent changes the field, not when a rule does");
+                var trigger = new RuleTrigger(RuleCatalog.FieldChanged, FieldId: field.Id);
+                if (IsAny(e.NewValue))
+                    return (trigger, null, null);
+                var (value, valueProblem) = FieldValue(field, e.NewValue);
+                return value is null
+                    ? (null, null, Unsupported(valueProblem!))
+                    : (trigger, new RuleCondition("ticket_field", "eq", value, field.Id), null);
+            }
+            // Сообщение с полем у события («сообщение клиента, ticket_field__134 → 1»): событие и условие «поле = значение».
+            case "message_from_client" or "message_from_agent" when condition.StartsWith(FieldPrefix, StringComparison.Ordinal):
+            {
+                var (field, problem) = Field(condition, lookups);
+                if (field is null)
+                    return (null, null, Unsupported(problem!));
+                var raw = IsAny(e.NewValue) ? e.Value : e.NewValue;
+                if (IsAny(raw))
+                    return (null, null, Unsupported("unknown field event"));
+                var (value, valueProblem) = FieldValue(field, raw);
+                if (value is null)
+                    return (null, null, Unsupported(valueProblem!));
+                notes.Add("Message event with a field: imported as the event and the condition “field = value”");
+                return (new RuleTrigger(e.Target.Trim() == "message_from_client" ? "client_message" : "operator_replied"),
+                    new RuleCondition("ticket_field", "eq", value, field.Id), null);
+            }
+
             // По времени: «прошло больше N» с последнего сообщения клиента или сотрудника — наши таймеры.
             case "last_client_commented_at" or "last_user_commented_at" when condition is "datetime_more_than" or "datetime_passed":
             {
@@ -208,7 +248,7 @@ public static partial class UsedeskRuleMapping
         _ => "Relayo has no such event",
     };
 
-    private static (RuleCondition? Condition, string? Problem) Condition(UsedeskTriggerCondition c, UsedeskRuleLookups lookups,
+    internal static (RuleCondition? Condition, string? Problem) Condition(UsedeskTriggerCondition c, UsedeskRuleLookups lookups,
         List<string> notes)
     {
         var target = c.Target.Trim();
@@ -278,6 +318,26 @@ public static partial class UsedeskRuleMapping
                 }
                 return (new RuleCondition("message_text", mapped, text), null);
             }
+            case var _ when target.StartsWith(FieldPrefix, StringComparison.Ordinal):
+            {
+                var (field, problem) = Field(target, lookups);
+                if (field is null)
+                    return (null, Unsupported(problem!));
+                var fieldOp = op switch
+                {
+                    "ticket_field_equals" or "equals" or "text_equals" => "eq",
+                    "ticket_field_is_not_equal" or "ticket_field_not_equals" or "not_equals" or "text_not_equals" => "neq",
+                    "text_contains" => "contains",
+                    "text_not_contains" => "not_contains",
+                    _ => null,
+                };
+                if (fieldOp is null)
+                    return (null, Unsupported("Relayo has no such check for fields"));
+                if (fieldOp is "contains" or "not_contains" && field.Type != TicketFieldType.Text)
+                    return (null, Unsupported("“contains” works only with text fields"));
+                var (value, valueProblem) = FieldValue(field, c.Value);
+                return value is null ? (null, Unsupported(valueProblem!)) : (new RuleCondition("ticket_field", fieldOp, value, field.Id), null);
+            }
             default:
                 return (null, Unsupported(ConditionProblem(target)));
         }
@@ -300,7 +360,10 @@ public static partial class UsedeskRuleMapping
     private static (RuleAction? Action, string? Problem) Action(UsedeskTriggerAction a, UsedeskRuleLookups lookups, List<string> notes)
     {
         var type = a.Action.Trim();
-        string Unsupported(string why) => $"Action “{type} {Short(a.Value)}”: {why}";
+        // У HTTP-запросов значение — адрес с токенами: в описание правила и в лог его не выводим.
+        string Unsupported(string why) => type is "post_query" or "get_query"
+            ? $"Action “{type}”: {why}"
+            : $"Action “{type} {Short(a.Value)}”: {why}";
 
         switch (type)
         {
@@ -327,7 +390,39 @@ public static partial class UsedeskRuleMapping
                 return status == TicketStatus.Closed ? (new RuleAction("close_ticket"), null) : (new RuleAction("set_status", status.ToString()), null);
             }
             case "update_assignee":
-                return Assign(a.Value, lookups);
+                return Assign(a.Value, lookups, notes);
+            case "assign_free_agent_online" or "assign_next_agent_online":
+            {
+                var (pool, problem) = Distribution(a.Value, lookups, notes);
+                return pool is null
+                    ? (null, Unsupported(problem!))
+                    : (new RuleAction(type == "assign_free_agent_online" ? "assign_least_busy" : "assign_round_robin", pool.ToString()), null);
+            }
+            case "post_query" or "get_query":
+            {
+                var (config, problem) = HttpRequest(type, a.Value, lookups, notes);
+                return config is null ? (null, Unsupported(problem!)) : (new RuleAction("http_request", config.ToJson()), null);
+            }
+            case "update_subject":
+            {
+                var subject = HtmlToText(a.Value).ReplaceLineEndings(" ");
+                if (subject.Length == 0)
+                    return (null, Unsupported("empty subject"));
+                if (subject.Length > Ticket.SubjectMaxLength)
+                    return (null, Unsupported($"the subject is longer than {Ticket.SubjectMaxLength} characters"));
+                var unknown = Placeholders(subject);
+                if (unknown.Count > 0)
+                    return (null, Unsupported($"replace the Usedesk variables {string.Join(", ", unknown)} with Relayo ones ({{client.name}}, {{operator.alias}}, {{ticket.number}})"));
+                return (new RuleAction("set_subject", subject), null);
+            }
+            case var _ when type.StartsWith(FieldPrefix, StringComparison.Ordinal):
+            {
+                var (field, problem) = Field(type, lookups);
+                if (field is null)
+                    return (null, Unsupported(problem!));
+                var (value, valueProblem) = FieldValue(field, a.Value);
+                return value is null ? (null, Unsupported(valueProblem!)) : (new RuleAction("set_ticket_field", value, field.Id), null);
+            }
             case "client_vip":
                 return (new RuleAction("set_vip", IsNone(a.Value) || a.Value!.Trim() is "false" or "no" ? "false" : "true"), null);
             default:
@@ -339,13 +434,12 @@ public static partial class UsedeskRuleMapping
     {
         _ when type.StartsWith("ticket_field", StringComparison.Ordinal) => "custom fields are not in Relayo yet",
         "add_tags" or "delete_tags" => "tags are not in Relayo yet",
-        "assign_free_agent" or "assign_free_agent_online" or "assign_next_agent_online" => "automatic distribution to agents is not in Relayo yet",
+        "assign_free_agent" or "assign_next_agent" => "Relayo distributes only among agents who are online",
         "user_message" => "notifications to agents are not in Relayo yet",
-        "get_query" or "post_query" => "HTTP requests from rules are not in Relayo yet",
         "update_priority" => "ticket priority is not in Relayo",
         "update_sla_policy" => "SLA is not in Relayo",
         "reminders_add" or "reminders_clear" => "reminders are not in Relayo",
-        "update_subject" or "update_type" or "update_company" => "Relayo has no such action",
+        "update_type" or "update_company" => "Relayo has no such action",
         _ => "Relayo has no such action",
     };
 
@@ -381,16 +475,30 @@ public static partial class UsedeskRuleMapping
     {
         if (IsNone(value))
             return allowNone ? ("none", null) : (null, "“unassigned” is not supported here");
+        // «group-120» — назначить группу, а не сотрудника.
+        if (value!.Trim().StartsWith("group-", StringComparison.Ordinal))
+            return (null, "assigning a ticket to a group is not in Relayo rules yet");
         if (!TryInt(value, out var id))
             return (null, "unknown agent format");
         return lookups.Users.TryGetValue(id, out var user) ? (user.ToString(), null) : (null, $"agent #{id} is not imported yet");
     }
 
     /// <summary>Действие «назначить сотрудника»: сотрудник — по перенесённым, «0» и пусто — снять назначение.</summary>
-    internal static (RuleAction? Action, string? Problem) Assign(string? value, UsedeskRuleLookups lookups)
+    internal static (RuleAction? Action, string? Problem) Assign(string? value, UsedeskRuleLookups lookups, List<string> notes)
     {
         if (IsNone(value))
             return (new RuleAction("unassign"), null);
+        // «group-110» — назначить тикет группе (так на проде устроены все правила с этим действием).
+        if (value!.Trim().StartsWith("group-", StringComparison.Ordinal))
+        {
+            var text = value.Trim();
+            if (!TryInt(text["group-".Length..], out var groupId))
+                return (null, $"Action “update_assignee {Short(value)}”: unknown group format");
+            if (!lookups.Groups.TryGetValue(groupId, out var group))
+                return (null, $"Action “update_assignee {Short(value)}”: group #{groupId} is not imported yet");
+            notes.Add("Assigning to a group: the ticket moves to the group queue, the assigned agent stays");
+            return (new RuleAction("set_group", group.ToString()), null);
+        }
         var (user, problem) = User(value, lookups, allowNone: false);
         return user is null ? (null, $"Action “update_assignee {Short(value)}”: {problem}") : (new RuleAction("assign", user), null);
     }
@@ -443,8 +551,183 @@ public static partial class UsedeskRuleMapping
     /// <summary>Подстановки в тексте, которых Relayo не знает: {{client_name}}, {client_name}, [client_name], %name%.</summary>
     internal static IReadOnlyList<string> Placeholders(string text) =>
         Placeholder().Matches(text).Select(m => m.Value)
-            .Where(v => v is not ("{client.name}" or "{operator.alias}" or "{ticket.number}"))
+            .Where(v => !(v.StartsWith('{') && !v.StartsWith("{{") && RuleMatcher.Variables.Contains(v[1..^1])))
+            // %D0% — кусок URL-кодирования (кириллица в адресе запроса), а не переменная.
+            .Where(v => !(v.Length == 4 && v[0] == '%' && Uri.IsHexDigit(v[1]) && Uri.IsHexDigit(v[2])))
             .Distinct().ToList();
+
+    private const string FieldPrefix = "ticket_field__";
+
+    /// <summary>
+    /// HTTP-запрос Usedesk → наш: get_query — адрес целиком, post_query — JSON {"url", "data", "headers"}. Переменные
+    /// Usedesk переводятся в наши, ссылка на тикет в Usedesk — в ссылку на Relayo. Запросы в API самого Usedesk
+    /// не переносятся: после переключения они перестанут работать.
+    /// </summary>
+    internal static (HttpRequestConfig? Config, string? Problem) HttpRequest(string type, string? value, UsedeskRuleLookups lookups,
+        List<string> notes)
+    {
+        var text = value?.Trim() ?? string.Empty;
+        string url;
+        List<string>? headers = null;
+        Dictionary<string, string>? body = null;
+        if (type == "get_query")
+            url = text;
+        else
+        {
+            try
+            {
+                using var json = System.Text.Json.JsonDocument.Parse(text);
+                var root = json.RootElement;
+                url = root.TryGetProperty("url", out var u) && u.ValueKind == System.Text.Json.JsonValueKind.String ? u.GetString()!.Trim() : string.Empty;
+                if (root.TryGetProperty("data", out var data) && data.ValueKind == System.Text.Json.JsonValueKind.Object)
+                    body = data.EnumerateObject().ToDictionary(p => p.Name,
+                        p => p.Value.ValueKind == System.Text.Json.JsonValueKind.String ? p.Value.GetString()! : p.Value.GetRawText());
+                if (root.TryGetProperty("headers", out var h) && h.ValueKind == System.Text.Json.JsonValueKind.Array)
+                    headers = h.EnumerateArray().Where(x => x.ValueKind == System.Text.Json.JsonValueKind.String)
+                        .Select(x => x.GetString()!.Trim()).Where(x => x.Length > 0).ToList();
+            }
+            catch (System.Text.Json.JsonException)
+            {
+                return (null, "unknown request format");
+            }
+        }
+        // Адрес — только сервер: остальное бывает токеном.
+        var host = Uri.TryCreate(url, UriKind.Absolute, out var uri) ? uri.Host : "?";
+        if (url.Contains("/uapi/", StringComparison.OrdinalIgnoreCase) || body?.ContainsKey("api_token") == true)
+            return (null, $"calls the Usedesk API ({host}), which stops working after the move: do it with Relayo actions");
+
+        var unknown = new List<string>();
+        string Translate(string s)
+        {
+            var translated = TicketLink().Replace(s, "{ticket.url}");
+            translated = UsedeskVariable().Replace(translated, m =>
+            {
+                var name = (m.Groups[1].Success ? m.Groups[1] : m.Groups[2]).Value.ToLowerInvariant();
+                if (name.StartsWith(FieldPrefix, StringComparison.Ordinal))
+                    return Field(name, lookups).Field is { } f ? $"{{field:{f.Id}}}" : Unknown(m.Value);
+                return name switch
+                {
+                    "ticket_id" => "{ticket.number}",
+                    "client_id" => "{client.id}",
+                    "client_name" => "{client.name}",
+                    "user_name" => "{operator.name}",
+                    "user_email" => "{operator.email}",
+                    "user_position" => "{operator.position}",
+                    _ => Unknown(m.Value),
+                };
+            });
+            unknown.AddRange(Placeholders(translated));
+            return translated;
+        }
+        string Unknown(string v)
+        {
+            unknown.Add(v);
+            return v;
+        }
+
+        var config = new HttpRequestConfig(Guid.NewGuid(), type == "get_query" ? "GET" : "POST", Translate(url),
+            headers?.Select(Translate).ToList(), body?.ToDictionary(p => p.Key, p => Translate(p.Value)));
+        if (unknown.Count > 0)
+            return (null, $"request to {host}: no match in Relayo for {string.Join(", ", unknown.Distinct())}");
+        if (config.Problem() is { } problem)
+            return (null, $"request to {host}: {problem}");
+        notes.Add("HTTP request: the URL and headers are stored encrypted; check the request in the rule after the import");
+        if (config.ToJson().Contains("{client.id}", StringComparison.Ordinal))
+            notes.Add("{{client_id}} becomes the Relayo clientId (not the Usedesk client id)");
+        if (config.ToJson().Contains("{ticket.url}", StringComparison.Ordinal))
+            notes.Add("Ticket links point to Relayo: set ADMIN_BASE_URL");
+        return (config, null);
+    }
+
+    /// <summary>
+    /// Кому распределять: «group-40», «group-25,group-41», «group-138_user-208,…» (сотрудник группы) или JSON
+    /// {"value": …, "distribution_queue_enabled": …}. Всё должно быть уже перенесено.
+    /// </summary>
+    internal static (AgentPool? Pool, string? Problem) Distribution(string? value, UsedeskRuleLookups lookups, List<string> notes)
+    {
+        var text = value?.Trim() ?? string.Empty;
+        if (text.StartsWith('{'))
+        {
+            try
+            {
+                using var json = System.Text.Json.JsonDocument.Parse(text);
+                var root = json.RootElement;
+                text = root.TryGetProperty("value", out var v) && v.ValueKind == System.Text.Json.JsonValueKind.String ? v.GetString()! : string.Empty;
+                if (root.TryGetProperty("distribution_queue_enabled", out var queue) && queue.ValueKind == System.Text.Json.JsonValueKind.True)
+                    notes.Add("Distribution queue: when nobody is online, Relayo leaves the ticket unassigned instead of waiting for an agent");
+            }
+            catch (System.Text.Json.JsonException)
+            {
+                return (null, "unknown distribution format");
+            }
+        }
+        var groups = new List<Guid>();
+        var users = new List<Guid>();
+        foreach (var token in text.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
+        {
+            var m = AgentToken().Match(token);
+            if (!m.Success)
+                return (null, $"unknown distribution target “{Short(token)}”");
+            var groupId = int.Parse(m.Groups[1].Value, CultureInfo.InvariantCulture);
+            if (m.Groups[2].Success)
+            {
+                var userId = int.Parse(m.Groups[2].Value, CultureInfo.InvariantCulture);
+                if (!lookups.Users.TryGetValue(userId, out var user))
+                    return (null, $"agent #{userId} is not imported yet");
+                users.Add(user);
+            }
+            else if (lookups.Groups.TryGetValue(groupId, out var group))
+                groups.Add(group);
+            else
+                return (null, $"group #{groupId} is not imported yet");
+        }
+        if (groups.Count + users.Count == 0)
+            return (null, "no agents to distribute to");
+        notes.Add("Distribution: only agents who are online; when nobody is online the ticket stays in the queue");
+        return (new AgentPool(groups.Distinct().ToList(), users.Distinct().ToList()), null);
+    }
+
+    /// <summary>«ticket_field__55» → перенесённое поле 55.</summary>
+    internal static (UsedeskFieldLink? Field, string? Problem) Field(string target, UsedeskRuleLookups lookups)
+    {
+        if (!target.StartsWith(FieldPrefix, StringComparison.Ordinal) || !TryInt(target[FieldPrefix.Length..], out var id))
+            return (null, "unknown field format");
+        return lookups.Fields is { } fields && fields.TryGetValue(id, out var field)
+            ? (field, null)
+            : (null, $"ticket field #{id} is not imported yet (import Ticket fields first)");
+    }
+
+    /// <summary>
+    /// Значение поля Usedesk → значение правила Relayo: у списка — id варианта (0 и пусто — «нет значения»),
+    /// у флажка — true / false, у текста — сам текст.
+    /// </summary>
+    internal static (string? Value, string? Problem) FieldValue(UsedeskFieldLink field, string? value)
+    {
+        var v = value?.Trim() ?? string.Empty;
+        switch (field.Type)
+        {
+            case TicketFieldType.Checkbox:
+                if (v.ToLowerInvariant() is "1" or "true" or "yes" or "on")
+                    return ("true", null);
+                return IsNone(value) || v.ToLowerInvariant() is "false" or "no" or "off"
+                    ? ("false", null)
+                    : (null, $"unknown checkbox value “{Short(value)}”");
+            case TicketFieldType.Text:
+                if (IsAny(value))
+                    return ("none", null);
+                return v.Length > TicketFieldValue.TextMaxLength
+                    ? (null, $"the text is longer than {TicketFieldValue.TextMaxLength} characters")
+                    : (v, null);
+            default:
+                if (IsNone(value))
+                    return ("none", null);
+                if (!TryInt(v, out var id))
+                    return (null, $"unknown option “{Short(value)}”");
+                return field.Options.TryGetValue(id, out var option)
+                    ? (option.ToString(), null)
+                    : (null, $"option #{id} is not in Relayo (deleted in Usedesk or not imported)");
+        }
+    }
 
     private static bool IsOr(string boolean) => boolean.Trim().Equals("or", StringComparison.OrdinalIgnoreCase);
 
@@ -478,6 +761,17 @@ public static partial class UsedeskRuleMapping
         var v = UsedeskMapping.StripHtml(value);
         return v.Length <= 60 ? v : v[..57] + "…";
     }
+
+    /// <summary>Переменная Usedesk: {{ticket_id}} и (в двух правилах на проде) {ticket_id}.</summary>
+    [GeneratedRegex(@"\{\{\s*([a-z_]+\d*)\s*\}\}|\{([a-z]+_[a-z_]+\d*)\}", RegexOptions.IgnoreCase)]
+    private static partial Regex UsedeskVariable();
+
+    /// <summary>Ссылка на тикет в Usedesk: …/tickets/{{ticket_id}}.</summary>
+    [GeneratedRegex(@"https?://[^\s""'<>]+?/tickets?/(?:\{\{\s*ticket_id\s*\}\}|\{ticket_id\})", RegexOptions.IgnoreCase)]
+    private static partial Regex TicketLink();
+
+    [GeneratedRegex(@"^group-(\d+)(?:_user-(\d+))?$")]
+    private static partial Regex AgentToken();
 
     [GeneratedRegex(@"(\d+)\s*([a-zа-я]+)")]
     private static partial Regex IntervalPart();

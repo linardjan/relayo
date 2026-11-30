@@ -303,6 +303,17 @@ internal sealed class RuleConfiguration : IEntityTypeConfiguration<Rule>
     }
 }
 
+internal sealed class RuleDistributionCursorConfiguration : IEntityTypeConfiguration<RuleDistributionCursor>
+{
+    public void Configure(EntityTypeBuilder<RuleDistributionCursor> b)
+    {
+        b.HasKey(c => c.RuleId);
+        b.HasOne<Rule>().WithMany().HasForeignKey(c => c.RuleId).OnDelete(DeleteBehavior.Cascade);
+        // Сотрудник удалён — круг начнётся сначала.
+        b.HasOne<Users.User>().WithMany().HasForeignKey(c => c.LastUserId).OnDelete(DeleteBehavior.SetNull);
+    }
+}
+
 internal sealed class RuleRevisionConfiguration : IEntityTypeConfiguration<RuleRevision>
 {
     public void Configure(EntityTypeBuilder<RuleRevision> b)
@@ -343,5 +354,58 @@ internal sealed class UsedeskConnectionConfiguration : IEntityTypeConfiguration<
         b.Property(c => c.ProtectedPassword).HasMaxLength(1024);
         b.Property(c => c.LastCheckMessage).HasMaxLength(UsedeskConnection.CheckMessageMaxLength);
         b.Ignore(c => c.IsConfigured);
+    }
+}
+
+internal sealed class TicketFieldConfiguration : IEntityTypeConfiguration<Fields.TicketField>
+{
+    private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);
+
+    public void Configure(EntityTypeBuilder<Fields.TicketField> b)
+    {
+        b.HasKey(f => f.Id);
+        b.Property(f => f.Name).HasMaxLength(Fields.TicketField.NameMaxLength);
+        b.Property(f => f.Type).HasConversion<string>().HasMaxLength(16);
+        b.HasIndex(f => f.Position);
+        b.HasIndex(f => f.UsedeskId).IsUnique().HasFilter("usedesk_id IS NOT NULL");
+        // Группы, которым доступно поле, — JSON-массив, как группы сотрудника.
+        b.PrimitiveCollection(f => f.AgentGroupIds);
+        // Ссылка на родителя без каскада: SQL Server не разрешает каскад по ссылке таблицы на саму себя.
+        b.HasOne<Fields.TicketField>().WithMany().HasForeignKey(f => f.ParentFieldId).OnDelete(DeleteBehavior.NoAction);
+        b.HasMany(f => f.Options).WithOne().HasForeignKey(o => o.FieldId).OnDelete(DeleteBehavior.Cascade);
+        // Условия показа — один документ, как условия правил.
+        b.Property(f => f.Conditions)
+            .HasColumnType("nvarchar(max)")
+            .HasConversion(
+                c => JsonSerializer.Serialize(c, Json),
+                s => JsonSerializer.Deserialize<Fields.TicketFieldConditions>(s, Json) ?? Fields.TicketFieldConditions.None);
+    }
+}
+
+internal sealed class TicketFieldOptionConfiguration : IEntityTypeConfiguration<Fields.TicketFieldOption>
+{
+    public void Configure(EntityTypeBuilder<Fields.TicketFieldOption> b)
+    {
+        b.HasKey(o => o.Id);
+        b.Property(o => o.Name).HasMaxLength(Fields.TicketFieldOption.NameMaxLength);
+        b.HasIndex(o => new { o.FieldId, o.Position });
+        b.HasIndex(o => o.UsedeskId).IsUnique().HasFilter("usedesk_id IS NOT NULL");
+    }
+}
+
+internal sealed class TicketFieldValueConfiguration : IEntityTypeConfiguration<Fields.TicketFieldValue>
+{
+    public void Configure(EntityTypeBuilder<Fields.TicketFieldValue> b)
+    {
+        b.HasKey(v => v.Id);
+        b.Property(v => v.Text).HasMaxLength(Fields.TicketFieldValue.TextMaxLength);
+        b.Ignore(v => v.AsString);
+        b.HasIndex(v => new { v.TicketId, v.FieldId }).IsUnique();
+        // Для фильтров списка тикетов и отчётов по полям.
+        b.HasIndex(v => new { v.FieldId, v.OptionId });
+        b.HasOne<Ticket>().WithMany().HasForeignKey(v => v.TicketId).OnDelete(DeleteBehavior.Cascade);
+        b.HasOne<Fields.TicketField>().WithMany().HasForeignKey(v => v.FieldId).OnDelete(DeleteBehavior.Cascade);
+        // Вариант удаляется только без значений у тикетов (иначе помечается удалённым), поэтому без каскада.
+        b.HasOne<Fields.TicketFieldOption>().WithMany().HasForeignKey(v => v.OptionId).OnDelete(DeleteBehavior.NoAction);
     }
 }

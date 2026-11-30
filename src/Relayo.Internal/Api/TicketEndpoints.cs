@@ -3,6 +3,7 @@ using Microsoft.AspNetCore.Mvc;
 using Relayo.Core.Auth;
 using Relayo.Core;
 using Relayo.Core.Conversations;
+using Relayo.Core.Fields;
 using Relayo.Core.Files;
 using Relayo.Internal.Automation;
 using Relayo.Internal.Channels.Telegram;
@@ -21,6 +22,9 @@ public sealed record SetGroupRequest(Guid? GroupId);
 public sealed record SetTicketStatusRequest(TicketStatus Status);
 
 public sealed record SetSubjectRequest(string? Subject);
+
+/// <param name="Value">id варианта, текст или «true» / «false» у флажка; пусто — стереть.</param>
+public sealed record SetFieldValueRequest(string? Value);
 
 /// <param name="UserId">Кому назначить; null — вернуть в очередь.</param>
 public sealed record SetAssigneeRequest(Guid? UserId);
@@ -116,6 +120,23 @@ internal static class TicketEndpoints
                     await automation.OperatorActionAsync(id, "status_changed", null, summary.Status);
             }
             return summary;
+        });
+
+        // Доп. поля в карточке тикета: только те, что подходят тикету по условиям показа.
+        tickets.MapGet("/{id:guid}/fields", (Guid id, ClaimsPrincipal user, TicketFieldService fields, CancellationToken ct) =>
+            fields.CardAsync(id, UserId(user), ct));
+
+        tickets.MapPut("/{id:guid}/fields/{fieldId:guid}", async (Guid id, Guid fieldId, SetFieldValueRequest request,
+            ClaimsPrincipal user, TicketFieldService fields, TicketService service, OperatorNotifier operators,
+            AutomationEvents automation, CancellationToken ct) =>
+        {
+            if (await fields.SetValueAsync(id, fieldId, UserId(user), request.Value, ct))
+            {
+                // Другие сотрудники с открытым тикетом перечитают поля.
+                await operators.TicketChangedAsync(await service.GetSummaryAsync(id, ct));
+                await automation.FieldChangedAsync(id, fieldId);
+            }
+            return await fields.CardAsync(id, UserId(user), ct);
         });
 
         tickets.MapPut("/{id:guid}/subject", async (Guid id, SetSubjectRequest request, TicketService service,

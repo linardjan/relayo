@@ -93,7 +93,7 @@ export const menu: MenuNode[] = [
       { key: '/settings/lists', label: 'nav.lists' },
       { key: '/settings/csi', label: 'nav.csi' },
       { key: '/settings/sla', label: 'nav.sla' },
-      { key: '/settings/fields', label: 'nav.fields' },
+      { key: '/settings/fields', label: 'nav.fields', ready: true },
       { key: '/settings/ldap', label: 'nav.ldap', ready: true },
       { key: '/settings/usedesk', label: 'nav.usedeskImport', ready: true },
       { key: '/settings/blocks', label: 'nav.blocks' },

@@ -9,7 +9,8 @@ using Wolverine;
 namespace Relayo.Internal.Automation;
 
 /// <summary>Событие для правил. Идёт через durable-очередь «rules»: не теряется при перезапуске.</summary>
-public sealed record RuleEventOccurred(Guid TicketId, string Kind, Guid? MessageId = null, bool TicketCreated = false);
+public sealed record RuleEventOccurred(Guid TicketId, string Kind, Guid? MessageId = null, bool TicketCreated = false,
+    Guid? FieldId = null);
 
 /// <summary>Сработал таймер «не ответил N минут» (отложенное сообщение Wolverine, хранится в БД).</summary>
 public sealed record RuleTimerElapsed(Guid TicketId, Guid RuleId, string Type, int Minutes, Guid MessageId);
@@ -29,6 +30,10 @@ public sealed class AutomationEvents(IMessageBus bus)
         if (before is not null && before != after)
             await bus.PublishAsync(new RuleEventOccurred(ticketId, "status_changed"));
     }
+
+    /// <summary>Сотрудник поменял доп. поле. Действия правил событий не порождают — так правила не зацикливаются.</summary>
+    public ValueTask FieldChangedAsync(Guid ticketId, Guid fieldId) =>
+        bus.PublishAsync(new RuleEventOccurred(ticketId, RuleCatalog.FieldChanged, FieldId: fieldId));
 }
 
 /// <summary>
@@ -41,7 +46,7 @@ public sealed class RuleRunner(IServiceScopeFactory scopes)
     {
         await using var scope = scopes.CreateAsyncScope();
         var result = await scope.ServiceProvider.GetRequiredService<RuleEngine>()
-            .RunAsync(new RuleEventInput(evt.TicketId, evt.Kind, evt.MessageId, evt.TicketCreated), ct);
+            .RunAsync(new RuleEventInput(evt.TicketId, evt.Kind, evt.MessageId, evt.TicketCreated, evt.FieldId), ct);
         await DeliverAsync(scope.ServiceProvider, result, ct);
         return result;
     }
@@ -56,6 +61,13 @@ public sealed class RuleRunner(IServiceScopeFactory scopes)
 
     private static async Task DeliverAsync(IServiceProvider services, RuleRunResult result, CancellationToken ct)
     {
+        // HTTP-запросы — после того, как правила отработали и сохранены: в durable-очередь.
+        if (result.Requests is { Count: > 0 } requests)
+        {
+            var bus = services.GetRequiredService<IMessageBus>();
+            foreach (var r in requests)
+                await bus.PublishAsync(new SendRuleHttpRequest(r.RuleName, r.TicketNumber, r.ProtectedRequest));
+        }
         if (!result.TicketChanged && result.Messages.Count == 0)
             return;
         var widgets = services.GetRequiredService<WidgetEvents>();

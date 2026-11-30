@@ -12,6 +12,12 @@ public enum RuleValueKind
     User,
     Boolean,
     Group,
+    /// <summary>Значение доп. поля: вид зависит от поля (вариант списка, флажок, текст).</summary>
+    TicketField,
+    /// <summary>Группы и сотрудники, между которыми распределять тикеты (<see cref="AgentPool"/>).</summary>
+    Agents,
+    /// <summary>HTTP-запрос (<see cref="HttpRequestConfig"/>): хранится зашифрованным.</summary>
+    Http,
 }
 
 public sealed record RuleTriggerType(string Type, bool HasMinutes);
@@ -26,6 +32,9 @@ public sealed record RuleActionType(string Type, RuleValueKind Value);
 /// </summary>
 public static class RuleCatalog
 {
+    /// <summary>Изменилось доп. поле (сотрудник поменял значение): у события можно указать поле.</summary>
+    public const string FieldChanged = "ticket_field_changed";
+
     public static readonly IReadOnlyList<RuleTriggerType> Triggers =
     [
         new("client_message", false),
@@ -36,6 +45,7 @@ public static class RuleCatalog
         new("ticket_closed", false),
         new("out_of_hours_message", false),
         new("returning_client", false),
+        new(FieldChanged, false),
         // Таймеры: «оператор не ответил за N минут» (п. 2.1 ТЗ, отложенные сообщения Wolverine).
         new("no_operator_reply", true),
         new("no_client_reply", true),
@@ -54,6 +64,8 @@ public static class RuleCatalog
         new("client_verified", ["eq"], RuleValueKind.Boolean),
         new("message_text", ["contains", "not_contains", "eq", "neq", "regex"], RuleValueKind.Text),
         new("client_locale", Equality, RuleValueKind.Text),
+        // Доп. поле: какое — RuleCondition.FieldId; «содержит» — только у текстовых.
+        new("ticket_field", ["eq", "neq", "contains", "not_contains"], RuleValueKind.TicketField),
     ];
 
     public static readonly IReadOnlyList<RuleActionType> Actions =
@@ -66,5 +78,16 @@ public static class RuleCatalog
         // Внутренняя заметка в тикете: видят только сотрудники.
         new("add_note", RuleValueKind.Text),
         new("set_vip", RuleValueKind.Boolean),
+        // Распределение среди тех, кто в сети: наименее загруженному (меньше открытых тикетов) или следующему по кругу.
+        new("assign_least_busy", RuleValueKind.Agents),
+        new("assign_round_robin", RuleValueKind.Agents),
+        // Перевести тикет в очередь группы; «none» — убрать группу. Исполнитель не меняется.
+        new("set_group", RuleValueKind.Group),
+        // Тема тикета с переменными, как у автоответа.
+        new("set_subject", RuleValueKind.Text),
+        // HTTP-запрос во внешнюю систему: уходит через очередь после срабатывания правила.
+        new("http_request", RuleValueKind.Http),
+        // Установить доп. поле (RuleAction.FieldId); «none» — стереть значение.
+        new("set_ticket_field", RuleValueKind.TicketField),
     ];
 }

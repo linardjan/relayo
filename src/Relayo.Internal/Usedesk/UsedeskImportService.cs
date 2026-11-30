@@ -4,6 +4,7 @@ using Relayo.Core;
 using Relayo.Core.Automation;
 using Relayo.Core.Channels;
 using Relayo.Core.Data;
+using Relayo.Core.Fields;
 using Relayo.Core.Security;
 using Relayo.Core.Sites;
 using Relayo.Core.Usedesk;
@@ -28,6 +29,7 @@ public enum UsedeskImportKind
     Widgets,
     Groups,
     Rules,
+    Fields,
 }
 
 /// <summary>
@@ -45,7 +47,8 @@ public sealed record UsedeskPreview(
     IReadOnlyList<UsedeskPreviewRow> Widgets,
     IReadOnlyList<string> Warnings,
     IReadOnlyList<UsedeskPreviewRow> Groups,
-    IReadOnlyList<UsedeskPreviewRow> Rules);
+    IReadOnlyList<UsedeskPreviewRow> Rules,
+    IReadOnlyList<UsedeskPreviewRow> Fields);
 
 /// <param name="SiteId">Сайт для каналов и виджетов (клиенты, которые туда пишут, относятся к нему). Для групп и пользователей не нужен.</param>
 public sealed record UsedeskImportRequest(UsedeskImportKind Kind, IReadOnlyList<int> Ids, Guid? SiteId,
@@ -79,6 +82,7 @@ public sealed class UsedeskImportService(
     SiteSettingsService sites,
     TelegramBotSettingsService telegram,
     RuleService rules,
+    TicketFieldService fields,
     TimeProvider time,
     ILogger<UsedeskImportService> logger)
 {
@@ -139,6 +143,8 @@ public sealed class UsedeskImportService(
             warnings.Add("Table users_guid_migration was not found: users are matched with AD only by email");
         if (data.Rules is null)
             warnings.Add("Rule tables (triggers, trigger_targets, trigger_conditions, trigger_actions) were not found: rules are not imported");
+        if (data.Fields is null)
+            warnings.Add("Ticket field tables (ticket_fields, ticket_field_options, ticket_field_conditions) were not found: fields are not imported");
 
         var users = await db.Users.AsNoTracking().Where(u => u.UsedeskId != null).ToDictionaryAsync(u => u.UsedeskId!.Value, u => u.Id, ct);
         var emails = await Linked(db.EmailChannels.Select(c => new { c.UsedeskChannelId, c.Id }).ToListAsync(ct), x => x.UsedeskChannelId, x => x.Id);
@@ -261,8 +267,9 @@ public sealed class UsedeskImportService(
                 w.ChannelId is { } c ? Get(widgets, c) : null, w.ChannelId is null ? "The widget has no Usedesk channel" : null, notes);
         }).ToList();
 
-        // Правила — по уже перенесённому: сотрудники, группы и каналы, на которые они ссылаются, должны быть в Relayo.
-        var lookups = RuleLookups(users, linkedGroups, emails, bots, numbers, widgets);
+        // Правила — по уже перенесённому: сотрудники, группы, каналы и поля, на которые они ссылаются, должны быть в Relayo.
+        var fieldLinks = await FieldLinksAsync(ct);
+        var lookups = RuleLookups(users, linkedGroups, emails, bots, numbers, widgets, fieldLinks);
         var importedRules = await db.Rules.AsNoTracking().Where(r => r.UsedeskId != null)
             .ToDictionaryAsync(r => r.UsedeskId!.Value, r => r.Id, ct);
         var ruleRows = (data.Rules ?? []).Select(t =>
@@ -277,7 +284,29 @@ public sealed class UsedeskImportService(
                 [.. mapping.Notes, .. mapping.Missing.Select(m => "Not imported — " + m)]);
         }).ToList();
 
-        return new UsedeskPreview(userRows, emailRows, telegramRows, whatsAppRows, widgetRows, warnings, groupRows, ruleRows);
+        // Поля ссылаются друг на друга (родитель, условия показа) и переносятся вместе: ещё не перенесённые — как будто уже в Relayo.
+        var fieldLookups = lookups with { Fields = UsedeskFieldMapping.WithPending(fieldLinks, data.Fields ?? []) };
+        var fieldName = (data.Fields ?? []).ToDictionary(f => f.Id, f => f.Name);
+        var fieldRows = (data.Fields ?? []).Select(f =>
+        {
+            var mapping = UsedeskFieldMapping.Field(f);
+            var notes = mapping.Notes.ToList();
+            if (f.ParentFieldId is { } parent)
+                notes.Insert(0, fieldName.TryGetValue(parent, out var pn)
+                    ? $"Shown when “{pn}” has a value"
+                    : $"Parent field #{parent} is deleted in Usedesk: shown always");
+            if (mapping.Type is not null)
+                notes.AddRange(UsedeskFieldMapping.Conditions(f, fieldLookups).Skipped.Select(x => "Not imported — " + x));
+            var details = string.Join(" · ", new[]
+            {
+                mapping.Type?.ToString(), mapping.Type == TicketFieldType.List ? Count(mapping.Options.Count, "option") : null,
+                f.Conditions.Count > 0 ? Count(f.Conditions.Count, "display condition") : null,
+            }.Where(x => x is not null));
+            return new UsedeskPreviewRow(f.Id, mapping.Name, details, false, Get(fieldLinks.ToDictionary(x => x.Key, x => x.Value.Id), f.Id),
+                mapping.Problem, notes);
+        }).ToList();
+
+        return new UsedeskPreview(userRows, emailRows, telegramRows, whatsAppRows, widgetRows, warnings, groupRows, ruleRows, fieldRows);
     }
 
     /// <param name="userId">Кто переносит: он записывается в историю перенесённых правил.</param>
@@ -285,7 +314,8 @@ public sealed class UsedeskImportService(
     {
         if (request.Ids is not { Count: > 0 })
             throw new DomainException(ErrorCodes.InvalidInput, "Select what to import");
-        if (request.Kind is not (UsedeskImportKind.Users or UsedeskImportKind.Groups or UsedeskImportKind.Rules) && request.SiteId is null)
+        if (request.Kind is not (UsedeskImportKind.Users or UsedeskImportKind.Groups or UsedeskImportKind.Rules or UsedeskImportKind.Fields)
+            && request.SiteId is null)
             throw new DomainException(ErrorCodes.InvalidInput, "Choose the site for the imported channels");
         var data = await ReadAsync(ct);
         var ids = request.Ids.ToHashSet();
@@ -427,6 +457,26 @@ public sealed class UsedeskImportService(
                     });
                 break;
             }
+            case UsedeskImportKind.Fields:
+            {
+                if (data.Fields is null)
+                    throw new DomainException(ErrorCodes.InvalidInput, "Ticket field tables were not found in the Usedesk database");
+                var created = new List<(UsedeskField Field, Guid Id)>();
+                foreach (var f in data.Fields.Where(f => ids.Contains(f.Id)))
+                    await Run(f.Id, f.Name, async () =>
+                    {
+                        var mapping = UsedeskFieldMapping.Field(f);
+                        if (mapping.Type is not { } type)
+                            throw new DomainException(ErrorCodes.InvalidInput, mapping.Problem!);
+                        created.Add((f, await fields.ImportAsync(mapping.Name, type, f.Active, f.Hidden, f.Required, f.Api, f.Id,
+                            mapping.Options, ct)));
+                    });
+                // Родитель и условия показа ссылаются на другие поля: задаются, когда перенесены все выбранные.
+                var lookups = await RuleLookupsAsync(ct);
+                foreach (var (f, id) in created)
+                    await LinkFieldAsync(f, id, lookups, ct);
+                break;
+            }
             default:
                 throw new DomainException(ErrorCodes.InvalidInput, "Unknown import section");
         }
@@ -530,7 +580,49 @@ public sealed class UsedeskImportService(
         return changed;
     }
 
-    /// <summary>Что из перенесённого нужно правилам: сотрудники, группы, каналы.</summary>
+    /// <summary>
+    /// Родительское поле и условия показа перенесённого поля. Поле уже создано: что не удалось, пишется в лог,
+    /// а поле показывается чаще (без пропущенного условия), а не пропадает.
+    /// </summary>
+    private async Task LinkFieldAsync(UsedeskField f, Guid id, UsedeskRuleLookups lookups, CancellationToken ct)
+    {
+        var missing = new List<string>();
+        Guid? parentId = null;
+        if (f.ParentFieldId is { } parent)
+        {
+            if (lookups.Fields?.TryGetValue(parent, out var link) == true)
+                parentId = link.Id;
+            else
+                missing.Add($"parent field #{parent} is not imported");
+        }
+        var (conditions, skipped) = UsedeskFieldMapping.Conditions(f, lookups);
+        missing.AddRange(skipped);
+        try
+        {
+            await fields.LinkImportedAsync(id, parentId, conditions, ct);
+        }
+        catch (DomainException ex)
+        {
+            missing.Add($"parent and display conditions: {ex.Message}");
+        }
+        finally
+        {
+            db.ChangeTracker.Clear();
+        }
+        if (missing.Count > 0)
+            logger.LogWarning("Usedesk import Fields #{UsedeskId} “{Name}” imported, not imported: {Missing}",
+                f.Id, f.Name, string.Join("; ", missing));
+    }
+
+    /// <summary>Перенесённые доп. поля с вариантами: на них ссылаются правила и условия показа других полей.</summary>
+    private async Task<Dictionary<int, UsedeskFieldLink>> FieldLinksAsync(CancellationToken ct)
+    {
+        var list = await db.TicketFields.AsNoTracking().Include(f => f.Options).Where(f => f.UsedeskId != null).ToListAsync(ct);
+        return list.ToDictionary(f => f.UsedeskId!.Value, f => new UsedeskFieldLink(f.Id, f.Type,
+            f.Options.Where(o => o.UsedeskId != null).ToDictionary(o => o.UsedeskId!.Value, o => o.Id)));
+    }
+
+    /// <summary>Что из перенесённого нужно правилам: сотрудники, группы, каналы, доп. поля.</summary>
     private async Task<UsedeskRuleLookups> RuleLookupsAsync(CancellationToken ct)
     {
         var users = await db.Users.AsNoTracking().Where(u => u.UsedeskId != null).ToDictionaryAsync(u => u.UsedeskId!.Value, u => u.Id, ct);
@@ -539,18 +631,19 @@ public sealed class UsedeskImportService(
         var bots = await Linked(db.TelegramBots.Select(c => new { c.UsedeskChannelId, c.Id }).ToListAsync(ct), x => x.UsedeskChannelId, x => x.Id);
         var numbers = await Linked(db.WhatsAppChannels.Select(c => new { c.UsedeskChannelId, c.Id }).ToListAsync(ct), x => x.UsedeskChannelId, x => x.Id);
         var widgets = await Linked(db.Widgets.Select(c => new { c.UsedeskChannelId, c.Id }).ToListAsync(ct), x => x.UsedeskChannelId, x => x.Id);
-        return RuleLookups(users, groups, emails, bots, numbers, widgets);
+        return RuleLookups(users, groups, emails, bots, numbers, widgets, await FieldLinksAsync(ct));
     }
 
     /// <summary>Канал Usedesk → ключ канала в условиях правил (как его задаёт админка: widget:id, telegram:id, whatsapp:id).</summary>
     private static UsedeskRuleLookups RuleLookups(Dictionary<int, Guid> users, Dictionary<int, Guid> groups,
-        Dictionary<int, Guid> emails, Dictionary<int, Guid> bots, Dictionary<int, Guid> numbers, Dictionary<int, Guid> widgets)
+        Dictionary<int, Guid> emails, Dictionary<int, Guid> bots, Dictionary<int, Guid> numbers, Dictionary<int, Guid> widgets,
+        Dictionary<int, UsedeskFieldLink> fields)
     {
         var channels = new Dictionary<int, string>();
         foreach (var (prefix, map) in new[] { ("widget", widgets), ("telegram", bots), ("whatsapp", numbers) })
             foreach (var (usedeskId, id) in map)
                 channels.TryAdd(usedeskId, $"{prefix}:{id}");
-        return new UsedeskRuleLookups(users, groups, channels, emails.Keys.ToHashSet());
+        return new UsedeskRuleLookups(users, groups, channels, emails.Keys.ToHashSet(), fields);
     }
 
     private static string Count(int n, string what) => n == 1 ? $"1 {what}" : $"{n} {what}s";

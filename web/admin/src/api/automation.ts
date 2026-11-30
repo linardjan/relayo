@@ -3,17 +3,23 @@ import { api } from './client'
 export interface RuleTrigger {
   type: string
   minutes?: number | null
+  /** У «изменилось доп. поле»: какое поле; пусто — любое. */
+  fieldId?: string | null
 }
 
 export interface RuleCondition {
   field: string
   operator: string
   value: string | null
+  /** У условия на доп. поле (field = ticket_field). */
+  fieldId?: string | null
 }
 
 export interface RuleAction {
   type: string
   value?: string | null
+  /** У «установить доп. поле». */
+  fieldId?: string | null
 }
 
 export interface RuleDefinition {
@@ -67,7 +73,24 @@ export const rulesApi = {
 }
 
 // Справочник событий, условий и действий. Совпадает с RuleCatalog на сервере.
-export type ValueKind = 'None' | 'Text' | 'ChannelType' | 'Channel' | 'Site' | 'Status' | 'User' | 'Boolean' | 'Group'
+export type ValueKind = 'None' | 'Text' | 'ChannelType' | 'Channel' | 'Site' | 'Status' | 'User' | 'Boolean' | 'Group' | 'TicketField' | 'Agents' | 'Http'
+
+/** Событие, условие и действие доп. поля: само поле выбирается в том же списке. */
+export const fieldChanged = 'ticket_field_changed'
+export const fieldCondition = 'ticket_field'
+export const setField = 'set_ticket_field'
+
+/**
+ * HTTP-запрос правила. Из сервера приходит без секретов: адрес — «https://host/***», у заголовков — «Имя: ***».
+ * Оставленное «***» при сохранении означает «как было».
+ */
+export interface HttpRequestConfig {
+  id?: string
+  method: 'GET' | 'POST'
+  url: string
+  headers?: string[] | null
+  body?: Record<string, string> | null
+}
 
 export const triggerTypes: { type: string; hasMinutes: boolean }[] = [
   { type: 'client_message', hasMinutes: false },
@@ -78,6 +101,7 @@ export const triggerTypes: { type: string; hasMinutes: boolean }[] = [
   { type: 'ticket_closed', hasMinutes: false },
   { type: 'out_of_hours_message', hasMinutes: false },
   { type: 'returning_client', hasMinutes: false },
+  { type: fieldChanged, hasMinutes: false },
   { type: 'no_operator_reply', hasMinutes: true },
   { type: 'no_client_reply', hasMinutes: true },
 ]
@@ -93,6 +117,7 @@ export const conditionFields: { field: string; operators: string[]; value: Value
   { field: 'client_verified', operators: ['eq'], value: 'Boolean' },
   { field: 'message_text', operators: ['contains', 'not_contains', 'eq', 'neq', 'regex'], value: 'Text' },
   { field: 'client_locale', operators: equality, value: 'Text' },
+  { field: fieldCondition, operators: ['eq', 'neq', 'contains', 'not_contains'], value: 'TicketField' },
 ]
 
 export const actionTypes: { type: string; value: ValueKind }[] = [
@@ -103,4 +128,10 @@ export const actionTypes: { type: string; value: ValueKind }[] = [
   { type: 'close_ticket', value: 'None' },
   { type: 'add_note', value: 'Text' },
   { type: 'set_vip', value: 'Boolean' },
+  { type: 'assign_least_busy', value: 'Agents' },
+  { type: 'assign_round_robin', value: 'Agents' },
+  { type: 'http_request', value: 'Http' },
+  { type: 'set_group', value: 'Group' },
+  { type: 'set_subject', value: 'Text' },
+  { type: setField, value: 'TicketField' },
 ]

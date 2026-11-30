@@ -53,4 +53,5 @@ public static class ErrorCodes
     public const string AttachmentTypeNotAllowed = "attachment_type_not_allowed";
     public const string TooManyAttachments = "too_many_attachments";
     public const string AttachmentsDisabled = "attachments_disabled";
+    public const string TicketFieldNotFound = "ticket_field_not_found";
 }

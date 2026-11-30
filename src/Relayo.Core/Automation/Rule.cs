@@ -1,13 +1,19 @@
 namespace Relayo.Core.Automation;
 
-/// <summary>Событие, на которое срабатывает правило (блок «When»).</summary>
-public sealed record RuleTrigger(string Type, int? Minutes = null);
+/// <summary>
+/// Событие, на которое срабатывает правило (блок «When»). <paramref name="FieldId"/> — у «изменилось доп. поле»:
+/// какое поле; пусто — любое.
+/// </summary>
+public sealed record RuleTrigger(string Type, int? Minutes = null, Guid? FieldId = null);
 
-/// <summary>Условие на тикет, клиента или сообщение (блок «What»).</summary>
-public sealed record RuleCondition(string Field, string Operator, string? Value);
+/// <summary>Условие на тикет, клиента или сообщение (блок «What»). <paramref name="FieldId"/> — у условия на доп. поле.</summary>
+public sealed record RuleCondition(string Field, string Operator, string? Value, Guid? FieldId = null);
 
-/// <summary>Действие (блок «Do»). Значение зависит от типа: текст, статус, id оператора.</summary>
-public sealed record RuleAction(string Type, string? Value = null);
+/// <summary>
+/// Действие (блок «Do»). Значение зависит от типа: текст, статус, id оператора. <paramref name="FieldId"/> — у «установить
+/// доп. поле».
+/// </summary>
+public sealed record RuleAction(string Type, string? Value = null, Guid? FieldId = null);
 
 /// <summary>
 /// Что делает правило. «Все условия» должны выполниться все, из «Одного из условий» — хотя бы одно

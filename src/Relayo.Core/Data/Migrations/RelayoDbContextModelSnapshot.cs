@@ -142,6 +142,29 @@ namespace Relayo.Core.Data.Migrations
                     b.ToTable("rules", (string)null);
                 });
 
+            modelBuilder.Entity("Relayo.Core.Automation.RuleDistributionCursor", b =>
+                {
+                    b.Property<Guid>("RuleId")
+                        .HasColumnType("uniqueidentifier")
+                        .HasColumnName("rule_id");
+
+                    b.Property<Guid?>("LastUserId")
+                        .HasColumnType("uniqueidentifier")
+                        .HasColumnName("last_user_id");
+
+                    b.Property<DateTimeOffset>("UpdatedAt")
+                        .HasColumnType("datetimeoffset")
+                        .HasColumnName("updated_at");
+
+                    b.HasKey("RuleId")
+                        .HasName("pk_rule_distribution_cursors");
+
+                    b.HasIndex("LastUserId")
+                        .HasDatabaseName("ix_rule_distribution_cursors_last_user_id");
+
+                    b.ToTable("rule_distribution_cursors", (string)null);
+                });
+
             modelBuilder.Entity("Relayo.Core.Automation.RuleExecution", b =>
                 {
                     b.Property<Guid>("Id")
@@ -1143,6 +1166,171 @@ namespace Relayo.Core.Data.Migrations
                         });
                 });
 
+            modelBuilder.Entity("Relayo.Core.Fields.TicketField", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uniqueidentifier")
+                        .HasColumnName("id");
+
+                    b.PrimitiveCollection<string>("AgentGroupIds")
+                        .IsRequired()
+                        .HasColumnType("nvarchar(max)")
+                        .HasColumnName("agent_group_ids");
+
+                    b.Property<string>("Conditions")
+                        .IsRequired()
+                        .HasColumnType("nvarchar(max)")
+                        .HasColumnName("conditions");
+
+                    b.Property<DateTimeOffset>("CreatedAt")
+                        .HasColumnType("datetimeoffset")
+                        .HasColumnName("created_at");
+
+                    b.Property<bool>("IsActive")
+                        .HasColumnType("bit")
+                        .HasColumnName("is_active");
+
+                    b.Property<bool>("IsHidden")
+                        .HasColumnType("bit")
+                        .HasColumnName("is_hidden");
+
+                    b.Property<bool>("IsReadOnly")
+                        .HasColumnType("bit")
+                        .HasColumnName("is_read_only");
+
+                    b.Property<bool>("IsRequired")
+                        .HasColumnType("bit")
+                        .HasColumnName("is_required");
+
+                    b.Property<string>("Name")
+                        .IsRequired()
+                        .HasMaxLength(255)
+                        .HasColumnType("nvarchar(255)")
+                        .HasColumnName("name");
+
+                    b.Property<Guid?>("ParentFieldId")
+                        .HasColumnType("uniqueidentifier")
+                        .HasColumnName("parent_field_id");
+
+                    b.Property<int>("Position")
+                        .HasColumnType("int")
+                        .HasColumnName("position");
+
+                    b.Property<string>("Type")
+                        .IsRequired()
+                        .HasMaxLength(16)
+                        .HasColumnType("nvarchar(16)")
+                        .HasColumnName("type");
+
+                    b.Property<int?>("UsedeskId")
+                        .HasColumnType("int")
+                        .HasColumnName("usedesk_id");
+
+                    b.HasKey("Id")
+                        .HasName("pk_ticket_fields");
+
+                    b.HasIndex("ParentFieldId")
+                        .HasDatabaseName("ix_ticket_fields_parent_field_id");
+
+                    b.HasIndex("Position")
+                        .HasDatabaseName("ix_ticket_fields_position");
+
+                    b.HasIndex("UsedeskId")
+                        .IsUnique()
+                        .HasDatabaseName("ix_ticket_fields_usedesk_id")
+                        .HasFilter("usedesk_id IS NOT NULL");
+
+                    b.ToTable("ticket_fields", (string)null);
+                });
+
+            modelBuilder.Entity("Relayo.Core.Fields.TicketFieldOption", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uniqueidentifier")
+                        .HasColumnName("id");
+
+                    b.Property<Guid>("FieldId")
+                        .HasColumnType("uniqueidentifier")
+                        .HasColumnName("field_id");
+
+                    b.Property<bool>("IsDeleted")
+                        .HasColumnType("bit")
+                        .HasColumnName("is_deleted");
+
+                    b.Property<bool>("IsHidden")
+                        .HasColumnType("bit")
+                        .HasColumnName("is_hidden");
+
+                    b.Property<string>("Name")
+                        .IsRequired()
+                        .HasMaxLength(255)
+                        .HasColumnType("nvarchar(255)")
+                        .HasColumnName("name");
+
+                    b.Property<int>("Position")
+                        .HasColumnType("int")
+                        .HasColumnName("position");
+
+                    b.Property<int?>("UsedeskId")
+                        .HasColumnType("int")
+                        .HasColumnName("usedesk_id");
+
+                    b.HasKey("Id")
+                        .HasName("pk_ticket_field_options");
+
+                    b.HasIndex("UsedeskId")
+                        .IsUnique()
+                        .HasDatabaseName("ix_ticket_field_options_usedesk_id")
+                        .HasFilter("usedesk_id IS NOT NULL");
+
+                    b.HasIndex("FieldId", "Position")
+                        .HasDatabaseName("ix_ticket_field_options_field_id_position");
+
+                    b.ToTable("ticket_field_options", (string)null);
+                });
+
+            modelBuilder.Entity("Relayo.Core.Fields.TicketFieldValue", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uniqueidentifier")
+                        .HasColumnName("id");
+
+                    b.Property<Guid>("FieldId")
+                        .HasColumnType("uniqueidentifier")
+                        .HasColumnName("field_id");
+
+                    b.Property<Guid?>("OptionId")
+                        .HasColumnType("uniqueidentifier")
+                        .HasColumnName("option_id");
+
+                    b.Property<string>("Text")
+                        .HasMaxLength(255)
+                        .HasColumnType("nvarchar(255)")
+                        .HasColumnName("text");
+
+                    b.Property<Guid>("TicketId")
+                        .HasColumnType("uniqueidentifier")
+                        .HasColumnName("ticket_id");
+
+                    b.HasKey("Id")
+                        .HasName("pk_ticket_field_values");
+
+                    b.HasIndex("OptionId")
+                        .HasDatabaseName("ix_ticket_field_values_option_id");
+
+                    b.HasIndex("FieldId", "OptionId")
+                        .HasDatabaseName("ix_ticket_field_values_field_id_option_id");
+
+                    b.HasIndex("TicketId", "FieldId")
+                        .IsUnique()
+                        .HasDatabaseName("ix_ticket_field_values_ticket_id_field_id");
+
+                    b.ToTable("ticket_field_values", (string)null);
+                });
+
             modelBuilder.Entity("Relayo.Core.Files.Attachment", b =>
                 {
                     b.Property<Guid>("Id")
@@ -1673,6 +1861,22 @@ namespace Relayo.Core.Data.Migrations
                     b.Navigation("User");
                 });
 
+            modelBuilder.Entity("Relayo.Core.Automation.RuleDistributionCursor", b =>
+                {
+                    b.HasOne("Relayo.Core.Users.User", null)
+                        .WithMany()
+                        .HasForeignKey("LastUserId")
+                        .OnDelete(DeleteBehavior.SetNull)
+                        .HasConstraintName("fk_rule_distribution_cursors_users_last_user_id");
+
+                    b.HasOne("Relayo.Core.Automation.Rule", null)
+                        .WithMany()
+                        .HasForeignKey("RuleId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired()
+                        .HasConstraintName("fk_rule_distribution_cursors_rules_rule_id");
+                });
+
             modelBuilder.Entity("Relayo.Core.Automation.RuleRevision", b =>
                 {
                     b.HasOne("Relayo.Core.Automation.Rule", null)
@@ -1819,6 +2023,48 @@ namespace Relayo.Core.Data.Migrations
                         .HasConstraintName("fk_tickets_agent_groups_group_id");
                 });
 
+            modelBuilder.Entity("Relayo.Core.Fields.TicketField", b =>
+                {
+                    b.HasOne("Relayo.Core.Fields.TicketField", null)
+                        .WithMany()
+                        .HasForeignKey("ParentFieldId")
+                        .OnDelete(DeleteBehavior.NoAction)
+                        .HasConstraintName("fk_ticket_fields_ticket_fields_parent_field_id");
+                });
+
+            modelBuilder.Entity("Relayo.Core.Fields.TicketFieldOption", b =>
+                {
+                    b.HasOne("Relayo.Core.Fields.TicketField", null)
+                        .WithMany("Options")
+                        .HasForeignKey("FieldId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired()
+                        .HasConstraintName("fk_ticket_field_options_ticket_fields_field_id");
+                });
+
+            modelBuilder.Entity("Relayo.Core.Fields.TicketFieldValue", b =>
+                {
+                    b.HasOne("Relayo.Core.Fields.TicketField", null)
+                        .WithMany()
+                        .HasForeignKey("FieldId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired()
+                        .HasConstraintName("fk_ticket_field_values_ticket_fields_field_id");
+
+                    b.HasOne("Relayo.Core.Fields.TicketFieldOption", null)
+                        .WithMany()
+                        .HasForeignKey("OptionId")
+                        .OnDelete(DeleteBehavior.NoAction)
+                        .HasConstraintName("fk_ticket_field_values_ticket_field_options_option_id");
+
+                    b.HasOne("Relayo.Core.Conversations.Ticket", null)
+                        .WithMany()
+                        .HasForeignKey("TicketId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired()
+                        .HasConstraintName("fk_ticket_field_values_tickets_ticket_id");
+                });
+
             modelBuilder.Entity("Relayo.Core.Files.Attachment", b =>
                 {
                     b.HasOne("Relayo.Core.Conversations.Chat", null)
@@ -1887,6 +2133,11 @@ namespace Relayo.Core.Data.Migrations
             modelBuilder.Entity("Relayo.Core.Conversations.Ticket", b =>
                 {
                     b.Navigation("Chats");
+                });
+
+            modelBuilder.Entity("Relayo.Core.Fields.TicketField", b =>
+                {
+                    b.Navigation("Options");
                 });
 #pragma warning restore 612, 618
         }

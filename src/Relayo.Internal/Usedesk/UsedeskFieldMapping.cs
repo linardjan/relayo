@@ -1,0 +1,94 @@
+using Relayo.Core.Automation;
+using Relayo.Core.Fields;
+
+namespace Relayo.Internal.Usedesk;
+
+/// <summary>
+/// Доп. поле Usedesk в виде поля Relayo. <paramref name="Type"/> null — перенести нельзя, причина в <paramref name="Problem"/>.
+/// </summary>
+public sealed record FieldMapping(string Name, TicketFieldType? Type, string? Problem, IReadOnlyList<ImportedFieldOption> Options,
+    IReadOnlyList<string> Notes);
+
+/// <summary>
+/// Сопоставление доп. полей Usedesk (ticket_fields, ticket_field_options, ticket_field_conditions) с полями Relayo —
+/// docs/usedesk-migration.md, 2.13. Без обращений к базам.
+/// </summary>
+public static class UsedeskFieldMapping
+{
+    public static FieldMapping Field(UsedeskField f)
+    {
+        var name = UsedeskMapping.Clip(f.Name, TicketField.NameMaxLength) is { Length: > 0 } n ? n : $"Usedesk field {f.Id}";
+        TicketFieldType? type = f.TypeId switch
+        {
+            1 => TicketFieldType.Text,
+            2 or 4 => TicketFieldType.List,
+            3 => TicketFieldType.Checkbox,
+            _ => null,
+        };
+        if (type is null)
+            return new FieldMapping(name, null, $"Unknown field type #{f.TypeId}", [], []);
+
+        var notes = new List<string>();
+        if (!f.Active)
+            notes.Add("Disabled in Usedesk: imported disabled");
+        if (f.Hidden)
+            notes.Add("Hidden from agents: filled in only by rules");
+        else if (f.Api)
+            notes.Add("Read-only for agents: filled in by rules and integrations");
+        if (f.Required)
+            notes.Add("Required: marked in the ticket card, closing a ticket without it is not blocked yet");
+        if (f.TypeId == 4)
+            notes.Add("Connected list: shown when the parent field has a value; its options do not depend on the parent's option");
+        if (f.AddTag)
+            notes.Add("Values are not added as tags: Relayo has no tags yet");
+        if (!string.IsNullOrWhiteSpace(f.Mask))
+            notes.Add("Input mask is not imported");
+
+        var options = type == TicketFieldType.List
+            ? f.Options.Select(o => new ImportedFieldOption(o.Id,
+                UsedeskMapping.Clip(o.Value, TicketFieldOption.NameMaxLength) is { Length: > 0 } v ? v : $"Option {o.Id}", o.Hidden)).ToList()
+            : [];
+        if (type == TicketFieldType.List && options.Count == 0)
+            notes.Add("The list has no options");
+        return new FieldMapping(name, type, null, options, notes);
+    }
+
+    /// <summary>
+    /// Условия показа: те же, что условия правил. Непереносимые (теги, вложения, ещё не перенесённое) пропускаются —
+    /// поле тогда показывается чаще, а не пропадает; их список — в <c>Skipped</c>.
+    /// </summary>
+    public static (TicketFieldConditions Conditions, IReadOnlyList<string> Skipped) Conditions(UsedeskField f, UsedeskRuleLookups lookups)
+    {
+        var all = new List<RuleCondition>();
+        var any = new List<RuleCondition>();
+        var skipped = new List<string>();
+        var notes = new List<string>();
+        foreach (var c in f.Conditions)
+        {
+            var (condition, problem) = UsedeskRuleMapping.Condition(
+                new UsedeskTriggerCondition(c.Boolean, c.Target, null, c.Condition, c.Value), lookups, notes);
+            if (condition is null)
+                skipped.Add("Display " + char.ToLowerInvariant(problem![0]) + problem[1..]);
+            else
+                (c.Boolean.Trim().Equals("or", StringComparison.OrdinalIgnoreCase) ? any : all).Add(condition);
+        }
+        return (new TicketFieldConditions(all, any), skipped);
+    }
+
+    /// <summary>
+    /// Поля, которых ещё нет в Relayo, — как будто уже перенесены: в предпросмотре условия на них не должны выглядеть
+    /// неперенесёнными, ведь поля переносятся вместе.
+    /// </summary>
+    public static Dictionary<int, UsedeskFieldLink> WithPending(IReadOnlyDictionary<int, UsedeskFieldLink> imported,
+        IReadOnlyList<UsedeskField> fields)
+    {
+        var result = imported.ToDictionary();
+        foreach (var f in fields)
+        {
+            if (result.ContainsKey(f.Id) || Field(f).Type is not { } type)
+                continue;
+            result[f.Id] = new UsedeskFieldLink(Guid.Empty, type, f.Options.ToDictionary(o => o.Id, _ => Guid.Empty));
+        }
+        return result;
+    }
+}

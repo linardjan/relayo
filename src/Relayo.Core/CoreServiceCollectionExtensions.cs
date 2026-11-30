@@ -44,6 +44,10 @@ public static class CoreServiceCollectionExtensions
         services.AddScoped<Directory.DirectoryService>();
         services.AddScoped<Automation.RuleService>();
         services.AddScoped<Automation.RuleEngine>();
+        services.AddScoped<Automation.RuleContextLoader>();
+        // Адрес админки для {ticket.url}: внутренний сервис регистрирует свой (ADMIN_BASE_URL) — последняя регистрация главнее.
+        services.AddSingleton(new Automation.AdminLinks(null));
+        services.AddScoped<Fields.TicketFieldService>();
 
         services.AddSingleton(database);
         services.AddHostedService<DatabaseInitializer>();

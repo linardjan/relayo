@@ -1,5 +1,5 @@
 // Импорт из Usedesk: подключение к тестовой MySQL (docker compose --profile usedesk up -d usedesk-mysql),
-// предпросмотр, перенос групп, сотрудников, почты, Telegram, WhatsApp, виджетов и правил. В конце удаляет созданное и подключение.
+// предпросмотр, перенос групп, сотрудников, почты, Telegram, WhatsApp, виджетов, доп. полей и правил. В конце удаляет созданное и подключение.
 const fs = require('fs')
 const path = require('path')
 const { execFileSync } = require('child_process')
@@ -19,12 +19,16 @@ const db = (sql) => execFileSync('node', [path.join(__dirname, 'db.cjs'), sql], 
   const connection = { host: 'localhost', port: Number(env.TEST_USEDESK_MYSQL_PORT), database: 'usedesk', username: 'root', companyId: 7 }
   const siteId = (await call('GET', '/sites')).body[0].id
   const preview = async () => (await call('GET', '/usedesk/preview')).body
+  const rule0 = (p, id) => p.rules.find((r) => r.id === id)
   const links = { groups: '/groups', users: '/users', email: '/email-channels', telegram: '/telegram-bots', whatsApp: '/whatsapp-channels', widgets: '/widgets' }
   // Убрать перенесённое (и оставшееся от прерванного прогона): виджеты — раньше ботов и номеров.
   const cleanup = async () => {
     const p = await preview()
     if (!p?.users) return
     for (const row of (p.rules ?? []).filter((r) => r.importedId)) await rulesApi('DELETE', `/${row.importedId}`)
+    // Поля: дочернее нельзя оставить без родителя — удаляем в два прохода.
+    for (let pass = 0; pass < 2; pass++)
+      for (const row of (p.fields ?? []).filter((r) => r.importedId)) await call('DELETE', `/ticket-fields/${row.importedId}`)
     for (const key of ['widgets', 'email', 'telegram', 'whatsApp', 'users', 'groups'])
       for (const row of p[key].filter((r) => r.importedId)) await call('DELETE', `${links[key]}/${row.importedId}`)
     // Пользователей AD API не удаляет (их убирает синхронизация) — тестовых убираем из БД. Id — из tools/usedesk-mock.
@@ -120,45 +124,97 @@ const db = (sql) => execFileSync('node', [path.join(__dirname, 'db.cjs'), sql], 
     check('preview shows what is imported', p.users.filter((u) => u.importedId).length === 3 && p.email.find((c) => c.id === 10)?.importedId
       && p.whatsApp[0].importedId && p.widgets[0].importedId && !p.telegram[0].importedId)
 
-    // Правила — последними: ссылаются на сотрудников, группы и каналы
+    // Доп. поля — до правил: правила их проверяют и ставят
+    const fieldRow = (id) => p.fields.find((f) => f.id === id)
+    check('preview: fields of our company in the card order, deleted hidden', p.fields.map((f) => f.id).join() === '55,56,57,58', p.fields.map((f) => f.id).join())
+    check('preview: rules wait for fields', rule0(p, 307).notes.some((n) => /ticket field #55 is not imported yet/.test(n)), rule0(p, 307).notes.join(' | '))
+    check('preview: connected list notes', fieldRow(56).notes[0] === 'Shown when “Тематики бота” has a value'
+      && fieldRow(56).notes.some((n) => /^Not imported — Display condition “tag/.test(n)) && !fieldRow(56).notes.some((n) => /channel/.test(n)), fieldRow(56).notes.join(' | '))
+    const fieldsImported = await call('POST', '/usedesk/import', { kind: 'Fields', ids: [55, 56, 57, 58] })
+    check('fields imported without a site', fieldsImported.body?.imported === 4 && fieldsImported.body.skipped.length === 0, JSON.stringify(fieldsImported.body))
+    const fields = Object.fromEntries((await call('GET', '/ticket-fields')).body.filter((f) => f.usedeskId).map((f) => [f.usedeskId, f]))
+    check('field 55: list without the deleted option, hidden option kept, required', fields[55]?.type === 'List' && fields[55].isRequired
+      && fields[55].options.map((o) => `${o.name}${o.isHidden ? ' (hidden)' : ''}`).join() === 'Выбор языка,Оплата,Только для бота (hidden)', JSON.stringify(fields[55]))
+    check('field 56: child of 55, shown only in the widget channel', fields[56]?.parentFieldId === fields[55]?.id
+      && JSON.stringify(fields[56].conditions) === JSON.stringify({ all: [{ field: 'channel', operator: 'eq', value: `widget:${widget.id}`, fieldId: null }], any: [] }),
+      JSON.stringify(fields[56]))
+    check('fields 57 and 58: read-only text, checkbox for rules only', fields[57]?.type === 'Text' && fields[57].isReadOnly && !fields[55].isReadOnly
+      && fields[58]?.type === 'Checkbox' && fields[58].isHidden)
+    const fieldsAgain = await call('POST', '/usedesk/import', { kind: 'Fields', ids: [55] })
+    check('second field import does not duplicate', fieldsAgain.body?.imported === 0 && /Already imported/.test(fieldsAgain.body.skipped[0]?.reason ?? ''), JSON.stringify(fieldsAgain.body))
+    p = await preview()
+    const option = (field, usedeskName) => fields[field].options.find((o) => o.name === usedeskName).id
+
+    // Правила — последними: ссылаются на сотрудников, группы, каналы и поля
     const rule = (id) => p.rules.find((r) => r.id === id)
-    check('preview: rules of our company in the Usedesk order, deleted hidden', p.rules.map((r) => r.id).join() === '302,303,301,304', p.rules.map((r) => r.id).join())
-    check('preview: unsupported parts are listed', rule(302).notes.some((n) => /^Not imported — Condition “ticket_field__55.*custom fields/.test(n))
-      && rule(302).notes.some((n) => /Action “add_tags.*tags/.test(n)) && rule(302).notes[0].startsWith('Imported disabled'), rule(302).notes.join(' | '))
+    check('preview: rules of our company in the Usedesk order, deleted hidden', p.rules.map((r) => r.id).join() === '302,303,301,304,307,308,309,310,311,312', p.rules.map((r) => r.id).join())
+    check('preview: unsupported parts are listed', rule(302).notes.some((n) => /Action “add_tags.*tags/.test(n)) && rule(302).notes[0].startsWith('Imported disabled')
+      && !rule(302).notes.some((n) => /ticket_field/.test(n)), rule(302).notes.join(' | '))
     check('preview: complete rule has no missing parts', !rule(301).notes.some((n) => n.startsWith('Not imported')) && !rule(303).notes.some((n) => n.startsWith('Not imported')),
       [...rule(301).notes, ...rule(303).notes].join(' | '))
     const before = (await rulesApi('GET', '/')).body.length
-    const imported = await call('POST', '/usedesk/import', { kind: 'Rules', ids: [301, 302, 303, 304] })
-    check('rules imported without a site', imported.body?.imported === 4 && imported.body.skipped.length === 0, JSON.stringify(imported.body))
+    const imported = await call('POST', '/usedesk/import', { kind: 'Rules', ids: [301, 302, 303, 304, 307, 308, 309, 310, 311, 312] })
+    check('rules imported without a site', imported.body?.imported === 10 && imported.body.skipped.length === 0, JSON.stringify(imported.body))
     p = await preview()
     const list = (await rulesApi('GET', '/')).body
     const byUsedesk = Object.fromEntries([301, 302, 303, 304].map((id) => [id, list.find((r) => r.id === rule(id).importedId)]))
-    check('rules appended in the Usedesk order', list.slice(before).map((r) => r.id).join() === [302, 303, 301, 304].map((id) => rule(id).importedId).join(),
+    check('rules appended in the Usedesk order', list.slice(before).map((r) => r.id).join() === [302, 303, 301, 304, 307, 308, 309, 310, 311, 312].map((id) => rule(id).importedId).join(),
       list.map((r) => r.name).join(' | '))
     check('enabled only when complete and enabled in Usedesk', byUsedesk[301].isEnabled && !byUsedesk[302].isEnabled && byUsedesk[303].isEnabled && !byUsedesk[304].isEnabled,
       JSON.stringify(Object.values(byUsedesk).map((r) => [r.name, r.isEnabled])))
     const r301 = (await rulesApi('GET', `/${rule(301).importedId}`)).body
     check('rule 301: channel, any text, reply and status', r301.useWordForms && r301.description === 'Отвечает в чате сайта'
       && JSON.stringify(r301.definition) === JSON.stringify({
-        whenAll: [{ type: 'client_message', minutes: null }], whenAny: [],
-        whatAll: [{ field: 'channel', operator: 'eq', value: `widget:${widget.id}` }],
-        whatAny: [{ field: 'message_text', operator: 'contains', value: 'оплата' }, { field: 'message_text', operator: 'contains', value: 'платёж' }],
-        actions: [{ type: 'send_message', value: 'Здравствуйте!\nПроверим оплату и ответим.' }, { type: 'set_status', value: 'InProgress' }],
+        whenAll: [{ type: 'client_message', minutes: null, fieldId: null }], whenAny: [],
+        whatAll: [{ field: 'channel', operator: 'eq', value: `widget:${widget.id}`, fieldId: null }],
+        whatAny: [{ field: 'message_text', operator: 'contains', value: 'оплата', fieldId: null }, { field: 'message_text', operator: 'contains', value: 'платёж', fieldId: null }],
+        actions: [{ type: 'send_message', value: 'Здравствуйте!\nПроверим оплату и ответим.', fieldId: null }, { type: 'set_status', value: 'InProgress', fieldId: null }],
       })
       && r301.revisions[0]?.summary === 'Imported from Usedesk (rule #301)', JSON.stringify({ d: r301.definition, rev: r301.revisions }))
     const r303 = (await rulesApi('GET', `/${rule(303).importedId}`)).body
-    check('rule 303: timer, group, assign and note', JSON.stringify(r303.definition.whenAll) === JSON.stringify([{ type: 'no_operator_reply', minutes: 15 }])
+    check('rule 303: timer, group, assign and note', JSON.stringify(r303.definition.whenAll) === JSON.stringify([{ type: 'no_operator_reply', minutes: 15, fieldId: null }])
       && r303.definition.whatAll[0]?.value === support && r303.definition.actions.map((a) => a.type).join() === 'assign,add_note'
       && r303.definition.actions[0].value === anna2.id, JSON.stringify(r303.definition))
     const r302 = (await rulesApi('GET', `/${rule(302).importedId}`)).body
-    check('rule 302: what was not imported is in the description', /Not imported from Usedesk:\n- Condition “ticket_field__55/.test(r302.description ?? ''), r302.description)
+    check('rule 302: what was not imported is in the description, the field condition is imported', /Not imported from Usedesk:\n- Action “add_tags/.test(r302.description ?? '')
+      && JSON.stringify(r302.definition.whatAll) === JSON.stringify([{ field: 'ticket_field', operator: 'eq', value: option(55, 'Выбор языка'), fieldId: fields[55].id }]),
+      JSON.stringify({ d: r302.description, what: r302.definition.whatAll }))
+    const r307 = (await rulesApi('GET', `/${rule(307).importedId}`)).body
+    check('rule 307: field event, condition and action', r307.isEnabled
+      && JSON.stringify(r307.definition.whenAll) === JSON.stringify([{ type: 'ticket_field_changed', minutes: null, fieldId: fields[55].id }])
+      && JSON.stringify(r307.definition.whatAll) === JSON.stringify([{ field: 'ticket_field', operator: 'eq', value: option(55, 'Оплата'), fieldId: fields[55].id }])
+      && JSON.stringify(r307.definition.actions[0]) === JSON.stringify({ type: 'set_ticket_field', value: 'true', fieldId: fields[58].id }), JSON.stringify(r307.definition))
+    const r308 = (await rulesApi('GET', `/${rule(308).importedId}`)).body
+    check('rule 308: client message with a field', r308.isEnabled && r308.definition.whenAll[0]?.type === 'client_message'
+      && JSON.stringify(r308.definition.whatAll) === JSON.stringify([{ field: 'ticket_field', operator: 'eq', value: 'true', fieldId: fields[58].id }]), JSON.stringify(r308.definition))
+    const r309 = (await rulesApi('GET', `/${rule(309).importedId}`)).body
+    check('rule 309: group assignment and subject', r309.isEnabled
+      && JSON.stringify(r309.definition.actions) === JSON.stringify([{ type: 'set_group', value: support, fieldId: null }, { type: 'set_subject', value: 'Чат {ticket.number}', fieldId: null }]),
+      JSON.stringify(r309.definition.actions))
+    const r310 = (await rulesApi('GET', `/${rule(310).importedId}`)).body
+    const agentId = (id) => db(`SELECT LOWER(CAST(id AS nvarchar(36))) FROM users WHERE usedesk_id = ${id}`)
+    check('rule 310: distribution by group and by agents of the group', r310.isEnabled
+      && JSON.stringify(r310.definition.actions.map((a) => [a.type, a.value])) === JSON.stringify([
+        ['assign_least_busy', `group:${support}`], ['assign_round_robin', `user:${agentId(101)},user:${agentId(102)}`]]),
+      JSON.stringify(r310.definition.actions))
+    const r311 = (await rulesApi('GET', `/${rule(311).importedId}`)).body
+    const request311 = JSON.parse(r311.definition.actions[0]?.value ?? '{}')
+    check('rule 311: HTTP request with Relayo variables, URL masked', r311.isEnabled && r311.definition.actions[0].type === 'http_request'
+      && request311.method === 'POST' && request311.url === 'https://script.google.com/***'
+      && JSON.stringify(request311.body) === JSON.stringify({ 'Ссылка на обращение': '{ticket.url}', 'ФИО оператора': '{operator.name}' })
+      && !JSON.stringify(r311).includes('fake-script-id'), JSON.stringify(request311))
+    const r312 = (await rulesApi('GET', `/${rule(312).importedId}`)).body
+    check('rule 312: Usedesk API request imported disabled', !r312.isEnabled && /calls the Usedesk API/.test(r312.description ?? '') && !/fake-token/.test(JSON.stringify(r312)),
+      r312.description)
+    const usedField = await call('DELETE', `/ticket-fields/${fields[55].id}`)
+    check('a field used by rules cannot be deleted', usedField.status === 409 && /rule “Бот выбора языка”/.test(usedField.body?.title ?? ''), JSON.stringify(usedField.body))
     const rulesAgain = await call('POST', '/usedesk/import', { kind: 'Rules', ids: [301] })
     check('second rule import does not duplicate', rulesAgain.body?.imported === 0 && /Already imported/.test(rulesAgain.body.skipped[0]?.reason ?? ''), JSON.stringify(rulesAgain.body))
   } finally {
     await cleanup()
     const forget = await call('DELETE', '/usedesk/connection')
     check('connection forgotten', forget.status === 204 && db('SELECT COUNT(*) FROM usedesk_connection') === '0')
-    const left = db('SELECT (SELECT COUNT(*) FROM rules WHERE usedesk_id IS NOT NULL) + (SELECT COUNT(*) FROM users WHERE usedesk_id IS NOT NULL) + (SELECT COUNT(*) FROM agent_groups WHERE usedesk_id IS NOT NULL) + (SELECT COUNT(*) FROM widgets WHERE usedesk_channel_id IS NOT NULL) + (SELECT COUNT(*) FROM email_channels WHERE usedesk_channel_id IS NOT NULL) + (SELECT COUNT(*) FROM whatsapp_channels WHERE usedesk_channel_id IS NOT NULL)')
+    const left = db('SELECT (SELECT COUNT(*) FROM rules WHERE usedesk_id IS NOT NULL) + (SELECT COUNT(*) FROM ticket_fields WHERE usedesk_id IS NOT NULL) + (SELECT COUNT(*) FROM users WHERE usedesk_id IS NOT NULL) + (SELECT COUNT(*) FROM agent_groups WHERE usedesk_id IS NOT NULL) + (SELECT COUNT(*) FROM widgets WHERE usedesk_channel_id IS NOT NULL) + (SELECT COUNT(*) FROM email_channels WHERE usedesk_channel_id IS NOT NULL) + (SELECT COUNT(*) FROM whatsapp_channels WHERE usedesk_channel_id IS NOT NULL)')
     check('imported data cleaned up', left === '0', left)
   }
   console.log(failed ? `${failed} FAILED` : 'ALL PASSED')

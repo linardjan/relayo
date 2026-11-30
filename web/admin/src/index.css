@@ -840,6 +840,195 @@ body,
   gap: 4px;
 }
 
+/* Доп. поля: список как в Usedesk — ручка, значок вида, название; форма — флажки с пояснениями, значения списка */
+.fields-intro {
+  color: #6b7280;
+  font-size: 13px;
+  line-height: 1.5;
+}
+
+.fields-intro p {
+  margin: 0 0 8px;
+}
+
+.fields-intro ol {
+  margin: 0 0 8px;
+  padding-inline-start: 28px;
+}
+
+.fields-heading {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin: 20px 0 10px;
+}
+
+.field-row {
+  display: flex;
+  align-items: center;
+  min-height: 34px;
+  margin-bottom: 4px;
+  border: 1px solid #e5e5e5;
+  background: #fafafa;
+}
+
+.field-row:hover {
+  background: #f0f0f0;
+}
+
+.field-row.muted {
+  opacity: 0.6;
+}
+
+.field-row.drop-target {
+  border-color: #1677ff;
+}
+
+.field-row-handle {
+  align-self: stretch;
+  display: flex;
+  align-items: center;
+  padding: 0 4px;
+  border-right: 1px solid #eaeaea;
+  color: #bfbfbf;
+  cursor: grab;
+}
+
+.field-row-type {
+  width: 32px;
+  text-align: center;
+  color: #8c8c8c;
+}
+
+.field-row-name {
+  flex: 1;
+  padding: 6px 8px 6px 0;
+  border: 0;
+  background: none;
+  text-align: start;
+  color: #2d3d5a;
+  font-size: 14px;
+  cursor: pointer;
+}
+
+.field-row-note {
+  color: #8c8c8c;
+}
+
+.field-meta {
+  display: flex;
+  align-items: center;
+  margin: -8px 0 8px;
+  color: #8c8c8c;
+}
+
+.field-meta .ant-select {
+  min-width: 140px;
+}
+
+.field-checks {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  margin: 8px 0 24px;
+}
+
+.field-check-hint {
+  margin: 4px 0 0 24px;
+  color: #8c8c8c;
+  font-size: 12px;
+}
+
+.field-values {
+  margin-bottom: 24px;
+}
+
+.field-values-heading {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  max-width: 640px;
+  margin-bottom: 8px;
+}
+
+.field-option {
+  display: grid;
+  grid-template-columns: 20px minmax(0, 480px) auto auto;
+  justify-content: start;
+  gap: 8px;
+  align-items: center;
+  margin-bottom: 6px;
+}
+
+.field-option.dragging {
+  opacity: 0.45;
+}
+
+.field-option-handle {
+  color: #999;
+  cursor: grab;
+}
+
+/* Доп. поля в карточке тикета: подпись слева, значение справа (на странице запроса — в несколько колонок) */
+.ticket-fields {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-top: 8px;
+}
+
+.ticket-field {
+  display: grid;
+  grid-template-columns: 80px minmax(0, 1fr);
+  gap: 8px;
+  align-items: center;
+}
+
+.ticket-field-label {
+  color: #8c8c8c;
+  overflow-wrap: anywhere;
+}
+
+.ticket-field-required {
+  color: #ff4d4f;
+  margin-inline-start: 2px;
+}
+
+.ticket-fields.inline {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(260px, 1fr));
+  gap: 10px 24px;
+  margin-top: 0;
+}
+
+.ticket-fields.inline .ticket-field {
+  grid-template-columns: 110px minmax(0, 1fr);
+}
+
+/* HTTP-запрос правила: адрес, заголовки, поля тела */
+.http-request {
+  gap: 8px;
+}
+
+.http-subhead {
+  margin-top: 4px;
+  color: #595959;
+}
+
+.http-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 8px;
+}
+
+.http-row.body {
+  grid-template-columns: minmax(0, 1fr) minmax(0, 2fr) auto;
+}
+
+.http-request > .ant-btn {
+  align-self: flex-start;
+}
+
 .rule-history .ant-collapse-header {
   font-size: 16px;
 }

@@ -95,3 +95,63 @@ INSERT INTO trigger_actions (trigger_id, action, value, post_body) VALUES
   (303, 'create_private_comment', 'Клиент ждёт ответа больше 15 минут', NULL),
   (304, 'client_vip', '1', NULL),
   (306, 'create_comment', 'Чужое', NULL);
+
+-- Доп. поля. 55 — список (вариант 422 удалён, 423 скрытый), 56 — связанный список под 55, только для виджета
+-- канала 11 (условие на тег пропускается), 57 — текст с маской, «нельзя редактировать» (api), 58 — флажок только для правил, 59 удалено,
+-- 60 — чужой компании.
+INSERT INTO ticket_fields (id, company_id, ticket_field_type_id, name, parent_field_id, required, add_tag, hidden, api, mask, sort, active, deleted) VALUES
+  (55, 7, 2, 'Тематики бота', NULL, 1, 1, 0, 0, NULL, 1, 1, 0),
+  (56, 7, 4, 'Подтема', 55, 0, 1, 0, 0, NULL, 2, 1, 0),
+  (57, 7, 1, 'Номер договора', NULL, 0, 0, 0, 1, '99/99', 3, 1, 0),
+  (58, 7, 3, 'Проверено ботом', NULL, 0, 0, 1, 0, NULL, 4, 1, 0),
+  (59, 7, 1, 'Удалённое поле', NULL, 0, 0, 0, 0, NULL, 5, 1, 1),
+  (60, 8, 1, 'Чужое поле', NULL, 0, 0, 0, 0, NULL, 1, 1, 0);
+
+INSERT INTO ticket_field_options (id, ticket_field_id, value, `order`, deleted_at, hidden) VALUES
+  (420, 55, 'Выбор языка', 1, NULL, 0),
+  (421, 55, 'Оплата', 2, NULL, 0),
+  (422, 55, 'Старая тема', 3, '2025-01-01 00:00:00', 0),
+  (423, 55, 'Только для бота', 4, NULL, 1),
+  (430, 56, 'Перевод на другое ГЕО', 1, NULL, 0),
+  (431, 56, 'Возврат', 2, NULL, 0);
+
+INSERT INTO ticket_field_conditions (ticket_field_id, `boolean`, target, `condition`, value) VALUES
+  (56, 'and', 'channel', 'equals', '11'),
+  (56, 'and', 'tag', 'equals', 'vip');
+
+-- Правила с доп. полями: 307 — «тема стала Оплата» → флажок и заметка; 308 — как правило #95 на проде:
+-- сообщение клиента при отмеченном флажке; 309 — назначить группу 1 и тему; 310 — распределение (JSON и сотрудники групп).
+INSERT INTO triggers (id, company_id, name, description, enabled, manual_starting, position, use_word_forms, ignore_html, is_time_based, deleted) VALUES
+  (307, 7, 'Тема — оплата', NULL, 1, 0, 4, 0, 1, 0, 0),
+  (308, 7, 'Проверено ботом', NULL, 1, 0, 5, 0, 1, 0, 0);
+
+INSERT INTO triggers (id, company_id, name, description, enabled, manual_starting, position, use_word_forms, ignore_html, is_time_based, deleted) VALUES
+  (309, 7, 'В группу поддержки', NULL, 1, 0, 6, 0, 1, 0, 0),
+  (310, 7, 'Распределение', NULL, 1, 0, 7, 0, 1, 0, 0);
+
+INSERT INTO trigger_targets (trigger_id, `boolean`, target, `condition`, value, new_value) VALUES
+  (309, 'and', 'message_from_client', NULL, NULL, NULL),
+  (310, 'and', 'message_from_client', NULL, NULL, NULL),
+  (307, 'and', 'ticket_changed', 'ticket_field__55', '__no_value__', '421'),
+  (308, 'and', 'message_from_client', 'ticket_field__58', NULL, '1');
+
+INSERT INTO trigger_actions (trigger_id, action, value, post_body) VALUES
+  (307, 'ticket_field__58', '1', NULL),
+  (307, 'create_private_comment', 'Клиент спрашивает об оплате', NULL),
+  (308, 'create_private_comment', 'Бот уже проверил', NULL),
+  (309, 'update_assignee', 'group-1', NULL),
+  (309, 'update_subject', 'Чат {ticket.number}', NULL),
+  (310, 'assign_free_agent_online', '{"value":"group-1","distribution_queue_enabled":false}', NULL),
+  (310, 'assign_next_agent_online', 'group-1_user-101,group-1_user-102,', NULL);
+
+-- HTTP-запросы: 311 — в Google Apps Script (переносится, ссылка на тикет → {ticket.url}), 312 — в API Usedesk
+-- (переносится выключенным).
+INSERT INTO triggers (id, company_id, name, description, enabled, manual_starting, position, use_word_forms, ignore_html, is_time_based, deleted) VALUES
+  (311, 7, 'В таблицу', NULL, 1, 0, 8, 0, 1, 0, 0),
+  (312, 7, 'Через API Usedesk', NULL, 1, 0, 9, 0, 1, 0, 0);
+INSERT INTO trigger_targets (trigger_id, `boolean`, target, `condition`, value, new_value) VALUES
+  (311, 'and', 'message_from_client', NULL, NULL, NULL),
+  (312, 'and', 'message_from_client', NULL, NULL, NULL);
+INSERT INTO trigger_actions (trigger_id, action, value, post_body) VALUES
+  (311, 'post_query', '{"url":"https://script.google.com/macros/s/fake-script-id/exec","data":{"Ссылка на обращение":"https://secure.usedesk.ru/tickets/{{ticket_id}}","ФИО оператора":"{{user_name}}"}}', NULL),
+  (312, 'post_query', '{"url":"https://usedesk.example/uapi/update_ticket","data":{"api_token":"fake-token","ticket_id":"{{ticket_id}}","priority":"high"},"headers":["Content-Type: application/json"]}', NULL);

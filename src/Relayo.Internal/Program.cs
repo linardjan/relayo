@@ -77,6 +77,18 @@ builder.Services.AddHttpClient(TelegramBotApi.HttpClientName, http =>
     })
     // В адресе запроса токен бота: стандартные логи HttpClient его бы записали.
     .RemoveAllLoggers();
+// HTTP-запросы правил: адреса и заголовки — секреты, стандартные логи HttpClient их бы записали.
+// К Telegram Bot API — через прокси Telegram, как и сами боты.
+builder.Services.AddHttpClient(RuleHttpRequestHandler.HttpClientName, http => http.Timeout = TimeSpan.FromSeconds(15))
+    .RemoveAllLoggers();
+builder.Services.AddHttpClient(RuleHttpRequestHandler.TelegramHttpClientName, http => http.Timeout = TimeSpan.FromSeconds(15))
+    .ConfigurePrimaryHttpMessageHandler(() => new SocketsHttpHandler
+    {
+        Proxy = settings.Telegram.ProxyUrl is { } proxy ? new WebProxy(proxy) : null,
+        UseProxy = settings.Telegram.ProxyUrl is not null,
+    })
+    .RemoveAllLoggers();
+builder.Services.AddSingleton(new Relayo.Core.Automation.AdminLinks(settings.AdminBaseUrl));
 builder.Services.AddSingleton<TelegramBotApi>();
 builder.Services.AddSingleton<TelegramBotTokens>();
 builder.Services.AddSingleton<TelegramRateLimiter>();
@@ -146,6 +158,11 @@ builder.Host.UseWolverine(opts =>
     opts.PublishMessage<RuleEventOccurred>().ToLocalQueue(AutomationEvents.QueueName);
     opts.PublishMessage<RuleTimerElapsed>().ToLocalQueue(AutomationEvents.QueueName);
     opts.LocalQueue(AutomationEvents.QueueName).UseDurableInbox().MaximumParallelMessages(4);
+    // HTTP-запросы правил: после срабатывания, durable; 5xx и 429 — повтор с паузой, затем очередь ошибок.
+    opts.PublishMessage<SendRuleHttpRequest>().ToLocalQueue(RuleHttpRequestHandler.QueueName);
+    opts.LocalQueue(RuleHttpRequestHandler.QueueName).UseDurableInbox().MaximumParallelMessages(8);
+    opts.OnException<RuleHttpRetryException>().RetryWithCooldown(TimeSpan.FromSeconds(5), TimeSpan.FromSeconds(30),
+        TimeSpan.FromMinutes(2));
     opts.OnException<HttpRequestException>().Or<TaskCanceledException>().Or<TelegramApiException>()
         .RetryWithCooldown(TimeSpan.FromSeconds(1), TimeSpan.FromSeconds(5), TimeSpan.FromSeconds(30));
 });

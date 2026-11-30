@@ -26,6 +26,8 @@ import { UsedeskImportPage } from './pages/settings/UsedeskImportPage'
 import { SitePage } from './pages/settings/SitePage'
 import { leaves } from './layout/menu'
 import { SitesPage } from './pages/settings/SitesPage'
+import { TicketFieldPage } from './pages/settings/TicketFieldPage'
+import { TicketFieldsPage } from './pages/settings/TicketFieldsPage'
 
 function RequireAuth({ children }: { children: ReactNode }) {
   const { status } = useAuth()
@@ -85,6 +87,9 @@ export default function App() {
         <Route path="settings/sites" element={<RequireAdmin><SitesPage /></RequireAdmin>} />
         <Route path="settings/sites/new" element={<RequireAdmin><SitePage /></RequireAdmin>} />
         <Route path="settings/sites/:siteId" element={<RequireAdmin><SitePage /></RequireAdmin>} />
+        <Route path="settings/fields" element={<RequireAdmin><TicketFieldsPage /></RequireAdmin>} />
+        <Route path="settings/fields/new" element={<RequireAdmin><TicketFieldPage /></RequireAdmin>} />
+        <Route path="settings/fields/:fieldId" element={<RequireAdmin><TicketFieldPage /></RequireAdmin>} />
         <Route path="settings/ldap" element={<RequireAdmin><LdapPage /></RequireAdmin>} />
         <Route path="settings/usedesk" element={<RequireAdmin><UsedeskImportPage /></RequireAdmin>} />
         <Route path="automation/rules" element={<RequireAdmin><RulesPage /></RequireAdmin>} />

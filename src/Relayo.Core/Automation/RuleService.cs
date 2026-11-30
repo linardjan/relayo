@@ -1,6 +1,7 @@
 using Microsoft.EntityFrameworkCore;
 using Relayo.Core.Conversations;
 using Relayo.Core.Data;
+using Relayo.Core.Fields;
 
 namespace Relayo.Core.Automation;
 
@@ -36,7 +37,7 @@ public sealed record RuleInput(
     RuleDefinition Definition);
 
 /// <summary>Автоматические правила: список с порядком применения, настройка, история изменений.</summary>
-public sealed class RuleService(RelayoDbContext db, TimeProvider time)
+public sealed class RuleService(RelayoDbContext db, Security.SecretProtector protector, TimeProvider time)
 {
     private const int MaxItemsPerGroup = 50;
     private const int MaxMinutes = 7 * 24 * 60;
@@ -104,7 +105,7 @@ public sealed class RuleService(RelayoDbContext db, TimeProvider time)
     public async Task<RuleView> UpdateAsync(Guid id, RuleInput input, Guid userId, CancellationToken ct)
     {
         var rule = await FindAsync(id, ct);
-        var (name, description, definition) = await ValidateAsync(input, ct);
+        var (name, description, definition) = await ValidateAsync(input, ct, rule);
         var changes = Describe(rule, name, description, input, definition);
         if (changes.Count == 0)
             return await GetAsync(id, ct);
@@ -136,8 +137,9 @@ public sealed class RuleService(RelayoDbContext db, TimeProvider time)
         return await ListAsync(ct);
     }
 
+    /// <param name="saved">Правило до изменения: из него берутся замаскированные в админке части HTTP-запросов.</param>
     private async Task<(string Name, string? Description, RuleDefinition Definition)> ValidateAsync(RuleInput input,
-        CancellationToken ct)
+        CancellationToken ct, Rule? saved = null)
     {
         var name = input.Name?.Trim() ?? string.Empty;
         if (name.Length is 0 or > Rule.NameMaxLength)
@@ -167,33 +169,135 @@ public sealed class RuleService(RelayoDbContext db, TimeProvider time)
                        ?? throw Invalid($"Unknown event “{trigger.Type}”");
             if (type.HasMinutes && trigger.Minutes is not (> 0 and <= MaxMinutes))
                 throw Invalid($"Set the number of minutes (1-{MaxMinutes}) for a timer event");
+            // «Изменилось доп. поле»: конкретное поле или, без него, любое.
+            if (type.Type == RuleCatalog.FieldChanged && trigger.FieldId is { } fieldId)
+                await FieldAsync(fieldId, ct);
         }
 
-        foreach (var condition in whatAll.Concat(whatAny))
-        {
-            var field = RuleCatalog.Conditions.FirstOrDefault(x => x.Field == condition.Field)
-                        ?? throw Invalid($"Unknown condition “{condition.Field}”");
-            if (!field.Operators.Contains(condition.Operator))
-                throw Invalid($"Operator “{condition.Operator}” does not fit “{condition.Field}”");
-            await ValidateValueAsync(field.Value, condition.Value, ct);
-            if (condition.Operator == "regex" && !IsValidRegex(condition.Value!))
-                throw Invalid($"“{condition.Value}” is not a valid regular expression");
-        }
+        var conditions = await ValidateConditionsAsync(whatAll, forField: false, ct);
+        var anyConditions = await ValidateConditionsAsync(whatAny, forField: false, ct);
 
+        var checkedActions = new List<RuleAction>();
         foreach (var action in actions)
         {
             var type = RuleCatalog.Actions.FirstOrDefault(x => x.Type == action.Type)
                        ?? throw Invalid($"Unknown action “{action.Type}”");
+            if (type.Value == RuleValueKind.Http)
+            {
+                checkedActions.Add(action with { Value = ProtectRequest(action.Value, saved), FieldId = null });
+                continue;
+            }
+            if (type.Value == RuleValueKind.TicketField)
+            {
+                var field = await FieldAsync(action.FieldId, ct);
+                checkedActions.Add(action with { Value = FieldValue(field, action.Value, forCondition: false) });
+                continue;
+            }
             await ValidateValueAsync(type.Value, action.Value, ct);
+            if (type.Type == "set_subject" && action.Value!.Trim().Length > Ticket.SubjectMaxLength)
+                throw Invalid($"Subject must be up to {Ticket.SubjectMaxLength} characters");
+            checkedActions.Add(action with { Value = Normalize(action.Value), FieldId = null });
         }
 
-        var normalize = (string? v) => string.IsNullOrWhiteSpace(v) ? null : v.Trim();
         return (name, description, new RuleDefinition(
-            whenAll.Select(x => x with { Minutes = Minutes(x) }).ToList(),
-            whenAny.Select(x => x with { Minutes = Minutes(x) }).ToList(),
-            whatAll.Select(x => x with { Value = normalize(x.Value) }).ToList(),
-            whatAny.Select(x => x with { Value = normalize(x.Value) }).ToList(),
-            actions.Select(x => x with { Value = normalize(x.Value) }).ToList()));
+            whenAll.Select(Trigger).ToList(),
+            whenAny.Select(Trigger).ToList(),
+            conditions,
+            anyConditions,
+            checkedActions));
+    }
+
+    /// <summary>
+    /// Условия правила или условия показа доп. поля (<paramref name="forField"/>: там нет сообщения, и условия на текст
+    /// сообщения не имеют смысла). Возвращает их с нормализованными значениями.
+    /// </summary>
+    public async Task<IReadOnlyList<RuleCondition>> ValidateConditionsAsync(IReadOnlyList<RuleCondition> conditions, bool forField,
+        CancellationToken ct)
+    {
+        if (conditions.Count > MaxItemsPerGroup)
+            throw Invalid($"Up to {MaxItemsPerGroup} items per block");
+        var result = new List<RuleCondition>();
+        foreach (var condition in conditions)
+        {
+            var field = RuleCatalog.Conditions.FirstOrDefault(x => x.Field == condition.Field)
+                        ?? throw Invalid($"Unknown condition “{condition.Field}”");
+            if (forField && field.Field == "message_text")
+                throw Invalid("A field cannot depend on the message text");
+            if (!field.Operators.Contains(condition.Operator))
+                throw Invalid($"Operator “{condition.Operator}” does not fit “{condition.Field}”");
+            if (field.Value == RuleValueKind.TicketField)
+            {
+                var ticketField = await FieldAsync(condition.FieldId, ct);
+                if (condition.Operator is "contains" or "not_contains" && ticketField.Type != TicketFieldType.Text)
+                    throw Invalid($"“{ticketField.Name}”: “contains” works only with text fields");
+                result.Add(condition with { Value = FieldValue(ticketField, condition.Value, forCondition: true) });
+                continue;
+            }
+            await ValidateValueAsync(field.Value, condition.Value, ct);
+            if (condition.Operator == "regex" && !IsValidRegex(condition.Value!))
+                throw Invalid($"“{condition.Value}” is not a valid regular expression");
+            result.Add(condition with { Value = Normalize(condition.Value), FieldId = null });
+        }
+        return result;
+    }
+
+    /// <summary>
+    /// HTTP-запрос из админки (JSON, адрес и заголовки могут быть замаскированы) → зашифрованный. Не изменился —
+    /// остаётся прежний шифротекст: иначе каждое сохранение писало бы в историю «“Do” changed».
+    /// </summary>
+    private string ProtectRequest(string? value, Rule? saved)
+    {
+        var savedRequests = (saved?.Definition.Actions ?? [])
+            .Where(a => a.Type == "http_request")
+            .Select(a => (Stored: a.Value, Config: HttpRequestConfig.Unprotect(a.Value, protector)))
+            .Where(x => x.Config is not null).ToList();
+        // Уже зашифрованное (импорт, повторное сохранение без админки) проверяем так же.
+        var input = value?.StartsWith("enc:", StringComparison.Ordinal) == true
+            ? HttpRequestConfig.Unprotect(value, protector)
+            : HttpRequestConfig.Parse(value);
+        if (input is null)
+            throw Invalid("Fill in the HTTP request");
+        if (input.Id == Guid.Empty)
+            input = input with { Id = Guid.NewGuid() };
+        var previous = savedRequests.FirstOrDefault(x => x.Config!.Id == input.Id);
+        var config = input.MergeWith(previous.Config) with { Method = input.Method.ToUpperInvariant() };
+        if (config.Problem() is { } problem)
+            throw Invalid(problem);
+        return previous.Config is not null && previous.Config.ToJson() == config.ToJson() ? previous.Stored! : config.Protect(protector);
+    }
+
+    private static string? Normalize(string? value) => string.IsNullOrWhiteSpace(value) ? null : value.Trim();
+
+    private static RuleTrigger Trigger(RuleTrigger x) =>
+        x with { Minutes = Minutes(x), FieldId = x.Type == RuleCatalog.FieldChanged ? x.FieldId : null };
+
+    private async Task<TicketField> FieldAsync(Guid? fieldId, CancellationToken ct) =>
+        fieldId is { } id
+            ? await db.TicketFields.AsNoTracking().Include(f => f.Options).SingleOrDefaultAsync(f => f.Id == id, ct)
+              ?? throw Invalid("The ticket field was deleted: choose another one")
+            : throw Invalid("Choose the ticket field");
+
+    /// <summary>
+    /// Значение для доп. поля: вариант этого поля, «true» / «false» у флажка, текст. «none» — значения нет
+    /// (в действии — стереть).
+    /// </summary>
+    private static string FieldValue(TicketField field, string? value, bool forCondition)
+    {
+        value = value?.Trim();
+        if (string.IsNullOrEmpty(value))
+            throw Invalid("Fill in the value of every condition and action");
+        if (value == "none")
+            return value;
+        var ok = field.Type switch
+        {
+            TicketFieldType.Checkbox => value is "true" or "false",
+            TicketFieldType.Text => value.Length <= TicketFieldValue.TextMaxLength,
+            // Удалённый вариант в условии допустим (он остаётся у старых тикетов), в действии — нет.
+            _ => Guid.TryParse(value, out var optionId) && field.Options.Any(o => o.Id == optionId && (forCondition || !o.IsDeleted)),
+        };
+        if (!ok)
+            throw Invalid($"Value “{value}” is not valid for the field “{field.Name}”");
+        return value;
     }
 
     private static bool IsValidRegex(string pattern)
@@ -235,10 +339,22 @@ public sealed class RuleService(RelayoDbContext db, TimeProvider time)
             // «none» — тикет не в группе.
             RuleValueKind.Group => value == "none"
                                    || (Guid.TryParse(value, out var groupId) && await db.AgentGroups.AnyAsync(g => g.Id == groupId, ct)),
+            RuleValueKind.Agents => await AgentPoolExistsAsync(value, ct),
             _ => false,
         };
         if (!ok)
             throw Invalid($"Value “{value}” is not valid here");
+    }
+
+    /// <summary>Распределение: все группы и сотрудники из списка существуют.</summary>
+    private async Task<bool> AgentPoolExistsAsync(string value, CancellationToken ct)
+    {
+        if (AgentPool.Parse(value) is not { } pool)
+            return false;
+        var groups = pool.Groups.ToList();
+        var users = pool.Users.ToList();
+        return await db.AgentGroups.CountAsync(g => groups.Contains(g.Id), ct) == groups.Count
+               && await db.Users.CountAsync(u => users.Contains(u.Id), ct) == users.Count;
     }
 
     /// <summary>Канал задаётся как widget:&lt;id&gt;, telegram:&lt;id&gt; или whatsapp:&lt;id&gt;.</summary>
@@ -289,7 +405,14 @@ public sealed class RuleService(RelayoDbContext db, TimeProvider time)
 
     private static DomainException Invalid(string message) => new(ErrorCodes.InvalidInput, message);
 
-    private static RuleView ToView(Rule r, IReadOnlyList<RuleRevisionView> revisions) => new(
-        r.Id, r.Name, r.Description, r.IsEnabled, r.IsManual, r.UseWordForms, r.IgnoreHtml, r.StopProcessing, r.Definition,
+    /// <summary>В админку HTTP-запрос уходит расшифрованным, но без секретов: адрес — только сервер, у заголовков — имена.</summary>
+    private RuleView ToView(Rule r, IReadOnlyList<RuleRevisionView> revisions) => new(
+        r.Id, r.Name, r.Description, r.IsEnabled, r.IsManual, r.UseWordForms, r.IgnoreHtml, r.StopProcessing,
+        r.Definition with
+        {
+            Actions = r.Definition.Actions.Select(a => a.Type == "http_request"
+                ? a with { Value = HttpRequestConfig.Unprotect(a.Value, protector)?.Masked().ToJson() }
+                : a).ToList(),
+        },
         r.CreatedAt, r.UpdatedAt, revisions);
 }

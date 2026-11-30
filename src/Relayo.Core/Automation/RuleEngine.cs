@@ -3,11 +3,16 @@ using Microsoft.Extensions.Logging;
 using Relayo.Core.Clients;
 using Relayo.Core.Conversations;
 using Relayo.Core.Data;
+using Relayo.Core.Fields;
 
 namespace Relayo.Core.Automation;
 
-/// <summary>Событие для правил. Kind: client_message, operator_replied, ticket_assigned, ticket_closed, status_changed.</summary>
-public sealed record RuleEventInput(Guid TicketId, string Kind, Guid? MessageId = null, bool TicketCreated = false);
+/// <summary>
+/// Событие для правил. Kind: client_message, operator_replied, ticket_assigned, ticket_closed, status_changed,
+/// ticket_field_changed (<paramref name="FieldId"/> — какое поле).
+/// </summary>
+public sealed record RuleEventInput(Guid TicketId, string Kind, Guid? MessageId = null, bool TicketCreated = false,
+    Guid? FieldId = null);
 
 /// <summary>
 /// Сообщение правила: его нужно показать операторам, а автоответ — ещё и доставить в виджет и, если нужно, в мессенджер.
@@ -23,8 +28,17 @@ public sealed record AutomatedMessage(
 /// <summary>Таймер «не ответил N минут»: проверить правило через Minutes после сообщения MessageId.</summary>
 public sealed record RuleTimer(Guid RuleId, string Type, int Minutes, Guid MessageId);
 
+/// <summary>HTTP-запрос правила к отправке: подставленный и зашифрованный (в адресе и заголовках бывают токены).</summary>
+public sealed record RuleHttpRequest(string RuleName, long TicketNumber, string ProtectedRequest);
+
+/// <summary>Адрес админки для {ticket.url}: ссылка на страницу запроса. Не задан — переменная пустая.</summary>
+public sealed record AdminLinks(string? BaseUrl)
+{
+    public string TicketUrl(Guid ticketId) => BaseUrl is { Length: > 0 } b ? $"{b.TrimEnd('/')}/requests/{ticketId}" : string.Empty;
+}
+
 public sealed record RuleRunResult(Guid TicketId, bool TicketChanged, IReadOnlyList<AutomatedMessage> Messages,
-    IReadOnlyList<RuleTimer> Timers)
+    IReadOnlyList<RuleTimer> Timers, IReadOnlyList<RuleHttpRequest>? Requests = null)
 {
     public static RuleRunResult Nothing(Guid ticketId) => new(ticketId, false, [], []);
 }
@@ -38,6 +52,10 @@ public sealed class RuleEngine(
     RelayoDbContext db,
     WidgetConversationService widgets,
     TicketService tickets,
+    RuleContextLoader contexts,
+    TicketFieldService fields,
+    Security.SecretProtector protector,
+    AdminLinks links,
     TimeProvider time,
     ILogger<RuleEngine> logger)
 {
@@ -64,12 +82,14 @@ public sealed class RuleEngine(
         var rules = await ActiveRulesAsync(ct);
         var timers = TimersFor(rules, evt);
 
-        var context = await BuildContextAsync(ticket, evt.MessageId, ct);
+        var context = await contexts.LoadAsync(ticket, evt.MessageId, ct);
         var run = new Run(ticket, context);
         foreach (var rule in rules)
         {
-            var triggers = rule.Definition.WhenAll.Concat(rule.Definition.WhenAny).Select(t => t.Type).ToHashSet();
-            var trigger = events.FirstOrDefault(triggers.Contains);
+            var triggers = rule.Definition.WhenAll.Concat(rule.Definition.WhenAny).ToList();
+            // У «изменилось доп. поле» может быть указано поле: тогда срабатывает только на него.
+            var trigger = events.FirstOrDefault(e => triggers.Any(t => t.Type == e
+                && (e != RuleCatalog.FieldChanged || t.FieldId is null || t.FieldId == evt.FieldId)));
             if (trigger is null || !RuleMatcher.Matches(rule, context.Conditions))
                 continue;
             await ApplyAsync(rule, trigger, run, ct);
@@ -79,7 +99,7 @@ public sealed class RuleEngine(
 
         await db.SaveChangesAsync(ct);
         await tx.CommitAsync(ct);
-        return new RuleRunResult(ticket.Id, run.TicketChanged, run.Messages, timers);
+        return new RuleRunResult(ticket.Id, run.TicketChanged, run.Messages, timers, run.Requests);
     }
 
     /// <summary>
@@ -121,14 +141,14 @@ public sealed class RuleEngine(
         if (!due)
             return RuleRunResult.Nothing(ticketId);
 
-        var context = await BuildContextAsync(ticket, null, ct);
+        var context = await contexts.LoadAsync(ticket, null, ct);
         var run = new Run(ticket, context);
         if (RuleMatcher.Matches(rule, context.Conditions))
             await ApplyAsync(rule, $"{timer.Type} {timer.Minutes} min", run, ct);
 
         await db.SaveChangesAsync(ct);
         await tx.CommitAsync(ct);
-        return new RuleRunResult(ticket.Id, run.TicketChanged, run.Messages, []);
+        return new RuleRunResult(ticket.Id, run.TicketChanged, run.Messages, [], run.Requests);
     }
 
     private async Task ApplyAsync(Rule rule, string trigger, Run run, CancellationToken ct)
@@ -148,8 +168,7 @@ public sealed class RuleEngine(
                         skipped.Add($"send_message: limit of {MaxAutoRepliesPerHour} auto-replies per hour");
                         break;
                     }
-                    var text = RuleMatcher.Render(action.Value ?? string.Empty, run.Context.ClientName,
-                        run.Context.AssigneeAlias, ticket.Number);
+                    var text = RuleMatcher.Render(action.Value ?? string.Empty, await VariablesAsync(run, ct));
                     if (text.Length == 0)
                     {
                         skipped.Add("send_message: empty text");
@@ -192,8 +211,7 @@ public sealed class RuleEngine(
                     break;
 
                 case "add_note":
-                    var note = RuleMatcher.Render(action.Value ?? string.Empty, run.Context.ClientName,
-                        run.Context.AssigneeAlias, ticket.Number);
+                    var note = RuleMatcher.Render(action.Value ?? string.Empty, await VariablesAsync(run, ct));
                     if (note.Length == 0)
                     {
                         skipped.Add("add_note: empty text");
@@ -214,6 +232,82 @@ public sealed class RuleEngine(
                     done.Add(vip ? "set_vip" : "set_vip off");
                     break;
 
+                case "assign_least_busy" or "assign_round_robin":
+                    if (!ticket.IsOpen)
+                    {
+                        skipped.Add($"{action.Type}: the ticket is closed");
+                        break;
+                    }
+                    var (agent, why) = await PickAgentAsync(rule.Id, action, ticket, now, ct);
+                    if (agent is not { } agentId)
+                    {
+                        skipped.Add($"{action.Type}: {why}");
+                        break;
+                    }
+                    if (ticket.AssigneeId != agentId)
+                    {
+                        ticket.Assign(agentId, now);
+                        run.TicketChanged = true;
+                    }
+                    done.Add(why is null ? action.Type : $"{action.Type} ({why})");
+                    break;
+
+                case "set_group":
+                    Guid? groupId = Guid.TryParse(action.Value, out var g) ? g : null;
+                    if (groupId is { } id && !await db.AgentGroups.AnyAsync(x => x.Id == id, ct))
+                        skipped.Add("set_group: the group was deleted");
+                    else
+                    {
+                        if (ticket.GroupId != groupId)
+                        {
+                            ticket.SetGroup(groupId, now);
+                            run.TicketChanged = true;
+                        }
+                        done.Add(groupId is null ? "set_group none" : "set_group");
+                    }
+                    break;
+
+                case "set_subject":
+                    var subject = RuleMatcher.Render(action.Value ?? string.Empty, await VariablesAsync(run, ct));
+                    // Переменные могут удлинить тему: обрезаем, а не отказываемся.
+                    subject = subject.Length <= Ticket.SubjectMaxLength ? subject : subject[..Ticket.SubjectMaxLength];
+                    if (subject != (ticket.Subject ?? string.Empty))
+                    {
+                        ticket.SetSubject(subject, now);
+                        run.TicketChanged = true;
+                    }
+                    done.Add("set_subject");
+                    break;
+
+                case "http_request":
+                    if (HttpRequestConfig.Unprotect(action.Value, protector) is not { } config)
+                    {
+                        skipped.Add("http_request: the request cannot be read");
+                        break;
+                    }
+                    var vars = await VariablesAsync(run, ct);
+                    // Значения в адресе кодируются: в get_query Usedesk имя клиента уходило в параметре text=.
+                    var rendered = config with
+                    {
+                        Url = RuleMatcher.Render(config.Url, vars, Uri.EscapeDataString),
+                        Headers = config.Headers?.Select(h => RuleMatcher.Render(h, vars)).ToList(),
+                        Body = config.Body?.ToDictionary(p => p.Key, p => RuleMatcher.Render(p.Value, vars)),
+                    };
+                    run.Requests.Add(new RuleHttpRequest(rule.Name, ticket.Number, rendered.Protect(protector)));
+                    done.Add($"http_request {config.Method} {(Uri.TryCreate(config.Url, UriKind.Absolute, out var u) ? u.Host : "?")}");
+                    break;
+
+                case "set_ticket_field" when action.FieldId is { } fieldId:
+                    var (changed, problem) = await fields.ApplyAsync(ticket.Id, fieldId, action.Value, ct);
+                    if (problem is not null)
+                        skipped.Add($"set_ticket_field: {problem}");
+                    else
+                    {
+                        run.TicketChanged |= changed;
+                        done.Add(changed ? "set_ticket_field" : "set_ticket_field (unchanged)");
+                    }
+                    break;
+
                 default:
                     skipped.Add($"{action.Type}: not supported");
                     break;
@@ -224,6 +318,94 @@ public sealed class RuleEngine(
                       + (skipped.Count > 0 ? ". Skipped: " + string.Join("; ", skipped) : string.Empty);
         db.RuleExecutions.Add(new RuleExecution(rule.Id, rule.Name, ticket.Id, ticket.Number, trigger, done.Count > 0, details, now));
         logger.LogInformation("Rule {Rule} on ticket #{Ticket} ({Trigger}): {Details}", rule.Name, ticket.Number, trigger, details);
+    }
+
+    /// <summary>
+    /// Переменные текстов правил: тикет, клиент, исполнитель и доп. поля (значение — подпись варианта, «Yes» у флажка).
+    /// Считаются один раз за срабатывание.
+    /// </summary>
+    private async Task<IReadOnlyDictionary<string, string>> VariablesAsync(Run run, CancellationToken ct)
+    {
+        if (run.Variables is { } ready)
+            return ready;
+        var ticket = run.Ticket;
+        var client = await db.Clients.AsNoTracking().Where(c => c.Id == ticket.ClientId)
+            .Select(c => new { c.ExternalClientId }).SingleAsync(ct);
+        var agent = ticket.AssigneeId is { } assignee
+            ? await db.Users.AsNoTracking().Where(u => u.Id == assignee)
+                .Select(u => new { u.FullName, u.Alias, u.Email, u.Position }).SingleOrDefaultAsync(ct)
+            : null;
+        var vars = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
+        {
+            ["ticket.number"] = ticket.Number.ToString(System.Globalization.CultureInfo.InvariantCulture),
+            ["ticket.url"] = links.TicketUrl(ticket.Id),
+            ["client.name"] = run.Context.ClientName ?? string.Empty,
+            ["client.id"] = client.ExternalClientId ?? string.Empty,
+            ["operator.alias"] = agent?.Alias ?? string.Empty,
+            ["operator.name"] = agent?.FullName ?? string.Empty,
+            ["operator.email"] = agent?.Email ?? string.Empty,
+            ["operator.position"] = agent?.Position ?? string.Empty,
+        };
+        var values = run.Context.Conditions.Fields ?? new Dictionary<Guid, string>();
+        if (values.Count > 0)
+        {
+            var fieldIds = values.Keys.ToList();
+            var defs = await db.TicketFields.AsNoTracking().Include(f => f.Options).Where(f => fieldIds.Contains(f.Id)).ToListAsync(ct);
+            foreach (var f in defs)
+            {
+                var raw = values[f.Id];
+                vars[$"field:{f.Id}"] = f.Type switch
+                {
+                    TicketFieldType.Checkbox => raw == TicketFieldValue.Checked ? "Yes" : string.Empty,
+                    TicketFieldType.List => f.Options.FirstOrDefault(o => o.Id.ToString() == raw)?.Name ?? string.Empty,
+                    _ => raw,
+                };
+            }
+        }
+        run.Variables = vars;
+        return vars;
+    }
+
+    /// <summary>
+    /// Распределение среди тех, кто в сети и не заблокирован: наименее загруженному (меньше открытых тикетов, при равенстве —
+    /// по порядку id) или следующему по кругу после последнего назначенного этим правилом. Если исполнитель тикета сам из
+    /// пула и в сети — тикет остаётся у него. Блокировка по правилу: два тикета одновременно не достанутся одному
+    /// «следующему», а нагрузка считается с учётом только что назначенного. Никого в сети — тикет остаётся в очереди.
+    /// </summary>
+    private async Task<(Guid? Agent, string? Why)> PickAgentAsync(Guid ruleId, RuleAction action, Ticket ticket,
+        DateTimeOffset now, CancellationToken ct)
+    {
+        if (AgentPool.Parse(action.Value) is not { } pool)
+            return (null, "no agents to distribute to");
+        await db.LockAsync("distribution:" + ruleId, ct);
+        // Сотрудников немного: группы проверяем в памяти, а не JSON-запросом.
+        var online = await db.Users.AsNoTracking()
+            .Where(u => !u.IsBlocked && u.Status == Users.OperatorStatus.Online)
+            .Select(u => new { u.Id, u.GroupIds }).ToListAsync(ct);
+        var candidates = online.Where(u => pool.Contains(u.Id, u.GroupIds)).Select(u => u.Id).Order().ToList();
+        if (candidates.Count == 0)
+            return (null, "nobody of the agents is online, the ticket stays in the queue");
+        if (ticket.AssigneeId is { } current && candidates.Contains(current))
+            return (current, "already assigned");
+
+        if (action.Type == "assign_least_busy")
+        {
+            var load = await db.Tickets.AsNoTracking()
+                .Where(t => t.Status != TicketStatus.Closed && t.AssigneeId != null && candidates.Contains(t.AssigneeId.Value))
+                .GroupBy(t => t.AssigneeId!.Value).Select(g => new { Id = g.Key, Count = g.Count() })
+                .ToDictionaryAsync(x => x.Id, x => x.Count, ct);
+            return (candidates.OrderBy(id => load.GetValueOrDefault(id)).First(), null);
+        }
+
+        var cursor = await db.RuleDistributionCursors.SingleOrDefaultAsync(c => c.RuleId == ruleId, ct);
+        if (cursor is null)
+        {
+            cursor = new RuleDistributionCursor(ruleId);
+            db.RuleDistributionCursors.Add(cursor);
+        }
+        var next = RuleDistributionCursor.Next(candidates, cursor.LastUserId);
+        cursor.Advance(next, now);
+        return (next, null);
     }
 
     /// <summary>Автоответ уходит в тот же канал, что и ответ оператора: откуда клиент написал последним.</summary>
@@ -299,53 +481,18 @@ public sealed class RuleEngine(
             .ToList();
     }
 
-    private async Task<Context> BuildContextAsync(Ticket ticket, Guid? eventMessageId, CancellationToken ct)
-    {
-        var chatIds = ticket.Chats.Select(c => c.Id).ToList();
-        var eventMessage = eventMessageId is { } id
-            ? await db.Messages.AsNoTracking().FirstOrDefaultAsync(m => m.Id == id, ct)
-            : null;
-        // Канал клиента — по его последнему сообщению; текст — сообщение события или последнее сообщение клиента.
-        var lastClient = eventMessage?.Author == MessageAuthor.Client
-            ? eventMessage
-            : await db.Messages.AsNoTracking()
-                .Where(m => chatIds.Contains(m.ChatId) && m.Author == MessageAuthor.Client)
-                .OrderByDescending(m => m.CreatedAt).FirstOrDefaultAsync(ct);
-
-        var identity = lastClient?.VisitorIdentityId is { } identityId
-            ? await db.ClientIdentities.AsNoTracking().SingleOrDefaultAsync(i => i.Id == identityId, ct)
-            : null;
-        var channelKey = identity switch
-        {
-            { Type: IdentityType.Visitor, WidgetId: { } widgetId } => $"widget:{widgetId}",
-            { Type: IdentityType.Telegram, ChannelId: { } botId } => $"telegram:{botId}",
-            { Type: IdentityType.WhatsApp, ChannelId: { } whatsAppId } => $"whatsapp:{whatsAppId}",
-            _ => null,
-        };
-
-        var client = await db.Clients.AsNoTracking().SingleAsync(c => c.Id == ticket.ClientId, ct);
-        var alias = ticket.AssigneeId is { } assignee
-            ? await db.Users.Where(u => u.Id == assignee).Select(u => u.Alias).SingleOrDefaultAsync(ct)
-            : null;
-
-        return new Context(
-            new RuleContext(lastClient?.Channel, channelKey, client.SiteId, ticket.Status, ticket.AssigneeId,
-                client.IsVerified, (eventMessage ?? lastClient)?.Text, client.Locale, ticket.GroupId),
-            (eventMessage ?? lastClient)?.ChatId,
-            client.DisplayName ?? client.ExternalClientId,
-            alias);
-    }
-
-    private sealed record Context(RuleContext Conditions, Guid? ChatId, string? ClientName, string? AssigneeAlias);
-
-    private sealed class Run(Ticket ticket, Context context)
+    private sealed class Run(Ticket ticket, TicketRuleContext context)
     {
         public Ticket Ticket { get; } = ticket;
 
-        public Context Context { get; } = context;
+        public TicketRuleContext Context { get; } = context;
 
         public bool TicketChanged { get; set; }
 
         public List<AutomatedMessage> Messages { get; } = [];
+
+        public List<RuleHttpRequest> Requests { get; } = [];
+
+        public IReadOnlyDictionary<string, string>? Variables { get; set; }
     }
 }

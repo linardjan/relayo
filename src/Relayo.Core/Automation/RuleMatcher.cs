@@ -4,7 +4,10 @@ using Relayo.Core.Conversations;
 
 namespace Relayo.Core.Automation;
 
-/// <summary>Всё, что известно о тикете в момент события: по этим данным проверяются условия правила.</summary>
+/// <summary>
+/// Всё, что известно о тикете в момент события: по этим данным проверяются условия правила.
+/// <paramref name="Fields"/> — значения доп. полей тикета (id поля → значение, как в <see cref="Relayo.Core.Fields.TicketFieldValue.AsString"/>).
+/// </summary>
 public sealed record RuleContext(
     Channel? ChannelType,
     string? ChannelKey,
@@ -14,7 +17,8 @@ public sealed record RuleContext(
     bool ClientVerified,
     string? MessageText,
     string? ClientLocale,
-    Guid? GroupId = null);
+    Guid? GroupId = null,
+    IReadOnlyDictionary<Guid, string>? Fields = null);
 
 /// <summary>Проверка условий правила. Без БД и побочных эффектов, поэтому легко тестируется.</summary>
 public static partial class RuleMatcher
@@ -25,10 +29,18 @@ public static partial class RuleMatcher
     /// «Все условия» должны выполниться все; из «Одного из условий» — хотя бы одно, если группа не пустая.
     /// </summary>
     public static bool Matches(Rule rule, RuleContext context) =>
-        rule.Definition.WhatAll.All(c => Matches(c, context, rule))
-        && (rule.Definition.WhatAny.Count == 0 || rule.Definition.WhatAny.Any(c => Matches(c, context, rule)));
+        Matches(rule.Definition.WhatAll, rule.Definition.WhatAny, context, rule.UseWordForms, rule.IgnoreHtml);
 
-    public static bool Matches(RuleCondition condition, RuleContext ctx, Rule rule)
+    /// <summary>Те же условия вне правила: например, когда показывать доп. поле в карточке тикета.</summary>
+    public static bool Matches(IReadOnlyList<RuleCondition> all, IReadOnlyList<RuleCondition> any, RuleContext context,
+        bool useWordForms = false, bool ignoreHtml = true) =>
+        all.All(c => Matches(c, context, useWordForms, ignoreHtml))
+        && (any.Count == 0 || any.Any(c => Matches(c, context, useWordForms, ignoreHtml)));
+
+    public static bool Matches(RuleCondition condition, RuleContext ctx, Rule rule) =>
+        Matches(condition, ctx, rule.UseWordForms, rule.IgnoreHtml);
+
+    public static bool Matches(RuleCondition condition, RuleContext ctx, bool useWordForms, bool ignoreHtml)
     {
         var value = condition.Value ?? string.Empty;
         bool Equal(string? actual) => string.Equals(actual, value, StringComparison.OrdinalIgnoreCase);
@@ -45,9 +57,34 @@ public static partial class RuleMatcher
             "client_verified" => ctx.ClientVerified == (value == "true"),
             "client_locale" => Compare(ctx.ClientLocale is not null
                                        && (Equal(ctx.ClientLocale) || ctx.ClientLocale.StartsWith(value + "-", StringComparison.OrdinalIgnoreCase))),
-            "message_text" => MatchesText(condition.Operator, value, ctx.MessageText, rule.UseWordForms, rule.IgnoreHtml),
+            "message_text" => MatchesText(condition.Operator, value, ctx.MessageText, useWordForms, ignoreHtml),
+            "ticket_field" => FieldMatches(condition, ctx, useWordForms),
             _ => false,
         };
+    }
+
+    /// <summary>
+    /// Доп. поле: «none» — значения нет; «false» — флажок не отмечен (у неотмеченного значения нет);
+    /// иначе — id варианта или текст. У текста ещё «содержит» и «не содержит».
+    /// </summary>
+    private static bool FieldMatches(RuleCondition condition, RuleContext ctx, bool useWordForms)
+    {
+        var value = condition.Value ?? string.Empty;
+        var actual = condition.FieldId is { } id && ctx.Fields?.TryGetValue(id, out var v) == true ? v : null;
+        switch (condition.Operator)
+        {
+            case "contains":
+                return actual is not null && Contains(actual, value, useWordForms);
+            case "not_contains":
+                return actual is null || !Contains(actual, value, useWordForms);
+        }
+        var equals = value switch
+        {
+            "none" => actual is null,
+            "false" => actual is null or "false",
+            _ => actual is not null && string.Equals(Normalize(actual), Normalize(value), StringComparison.Ordinal),
+        };
+        return condition.Operator == "neq" ? !equals : equals;
     }
 
     public static bool MatchesText(string op, string pattern, string? text, bool useWordForms, bool ignoreHtml)
@@ -94,14 +131,34 @@ public static partial class RuleMatcher
         return wanted.Count > 0 && wanted.All(w => words.Any(t => SameWord(t, w)));
     }
 
+    /// <summary>Переменные текстов правил (автоответ, заметка, тема, HTTP-запрос); ещё — {field:&lt;id поля&gt;}.</summary>
+    public static readonly IReadOnlyList<string> Variables =
+    [
+        "client.name", "client.id", "operator.alias", "operator.name", "operator.email", "operator.position",
+        "ticket.number", "ticket.url",
+    ];
+
     /// <summary>Подставляет переменные в текст автоответа: {client.name}, {operator.alias}, {ticket.number}.</summary>
     public static string Render(string template, string? clientName, string? operatorAlias, long ticketNumber) =>
-        template
-            .Replace("{client.name}", clientName ?? string.Empty, StringComparison.OrdinalIgnoreCase)
-            .Replace("{operator.alias}", operatorAlias ?? string.Empty, StringComparison.OrdinalIgnoreCase)
-            .Replace("{ticket.number}", ticketNumber.ToString(System.Globalization.CultureInfo.InvariantCulture),
-                StringComparison.OrdinalIgnoreCase)
-            .Trim();
+        Render(template, new Dictionary<string, string>
+        {
+            ["client.name"] = clientName ?? string.Empty,
+            ["operator.alias"] = operatorAlias ?? string.Empty,
+            ["ticket.number"] = ticketNumber.ToString(System.Globalization.CultureInfo.InvariantCulture),
+        });
+
+    /// <summary>
+    /// Подставляет переменные {имя}: ключи — без скобок, без учёта регистра. <paramref name="encode"/> — для адреса
+    /// запроса (значения кодируются). Неизвестные переменные остаются как есть.
+    /// </summary>
+    public static string Render(string template, IReadOnlyDictionary<string, string> variables, Func<string, string>? encode = null)
+    {
+        var lookup = variables as Dictionary<string, string> is { Comparer: var c } d && c == StringComparer.OrdinalIgnoreCase
+            ? d
+            : new Dictionary<string, string>(variables, StringComparer.OrdinalIgnoreCase);
+        return Variable().Replace(template, m =>
+            lookup.TryGetValue(m.Groups[1].Value, out var value) ? (encode is null ? value : encode(value)) : m.Value).Trim();
+    }
 
     private static string Normalize(string value) =>
         Whitespace().Replace(value.ToLowerInvariant().Replace('ё', 'е'), " ").Trim();
@@ -143,6 +200,9 @@ public static partial class RuleMatcher
         }
         return word;
     }
+
+    [GeneratedRegex(@"\{([a-zA-Z]+[.:][\w.:-]+)\}")]
+    private static partial Regex Variable();
 
     [GeneratedRegex("<[^>]+>")]
     private static partial Regex HtmlTag();

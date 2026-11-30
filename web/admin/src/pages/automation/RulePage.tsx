@@ -7,14 +7,19 @@ import { useNavigate, useParams } from 'react-router'
 import {
   actionTypes,
   conditionFields,
+  fieldChanged,
+  fieldCondition,
   rulesApi,
+  setField,
   triggerTypes,
   type RuleAction,
   type RuleCondition,
   type RuleInput,
+  type HttpRequestConfig,
   type RuleTrigger,
   type ValueKind,
 } from '../../api/automation'
+import { fieldsApi, type TicketField } from '../../api/fields'
 import { settingsApi } from '../../api/settings'
 import { formatDateTime } from '../../format'
 import { Page, SectionCard } from '../../layout/Page'
@@ -207,8 +212,18 @@ function AddButton({ onClick, children }: { onClick: () => void; children: React
   )
 }
 
+/** Доп. поля для выбора в событиях, условиях и действиях (одни и те же данные, кэш общий). */
+function useTicketFields() {
+  return useQuery({ queryKey: ['ticket-fields'], queryFn: fieldsApi.list, staleTime: 30_000 }).data ?? []
+}
+
+/** Доп. поле в общем списке типов: «tf:<id>». */
+const fieldKey = (id?: string | null) => `tf:${id ?? ''}`
+const parseFieldKey = (v: string) => (v.startsWith('tf:') ? v.slice(3) || null : undefined)
+
 function TriggerGroup({ title, items, onChange }: { title: string; items: RuleTrigger[]; onChange: (items: RuleTrigger[]) => void }) {
   const { t } = useTranslation()
+  const fields = useTicketFields()
   return (
     <div className="rule-group">
       <div className="rule-subhead">{title}</div>
@@ -219,7 +234,9 @@ function TriggerGroup({ title, items, onChange }: { title: string; items: RuleTr
           <Row key={i} onRemove={() => onChange(items.filter((_, j) => j !== i))}>
             <Select
               value={item.type}
-              onChange={(v) => update({ type: v, minutes: triggerTypes.find((x) => x.type === v)?.hasMinutes ? (item.minutes ?? 15) : null })}
+              onChange={(v) =>
+                update({ type: v, minutes: triggerTypes.find((x) => x.type === v)?.hasMinutes ? (item.minutes ?? 15) : null, fieldId: null })
+              }
               options={triggerTypes.map((x) => ({ value: x.type, label: t(`rules.triggers.${x.type}`) }))}
             />
             {type?.hasMinutes ? (
@@ -229,6 +246,14 @@ function TriggerGroup({ title, items, onChange }: { title: string; items: RuleTr
                   {t('ldap.minutes')}
                 </Button>
               </Space.Compact>
+            ) : item.type === fieldChanged ? (
+              <Select
+                value={item.fieldId ?? ''}
+                onChange={(v) => update({ fieldId: v || null })}
+                showSearch
+                optionFilterProp="label"
+                options={[{ value: '', label: t('rules.anyField') }, ...fields.map((f) => ({ value: f.id, label: f.name }))]}
+              />
             ) : (
               <span />
             )}
@@ -241,27 +266,59 @@ function TriggerGroup({ title, items, onChange }: { title: string; items: RuleTr
   )
 }
 
-function ConditionGroup({ title, items, onChange }: { title: string; items: RuleCondition[]; onChange: (items: RuleCondition[]) => void }) {
+/**
+ * Условия «What». Доп. поля — прямо в списке условий («Ticket field: Topic»). Используется и для условий показа
+ * доп. поля: там <paramref name="exclude"/> убирает условия на текст сообщения, а <paramref name="excludeFieldId"/> — само поле.
+ */
+export function ConditionGroup({
+  title,
+  items,
+  onChange,
+  exclude = [],
+  excludeFieldId,
+}: {
+  title: string
+  items: RuleCondition[]
+  onChange: (items: RuleCondition[]) => void
+  exclude?: string[]
+  excludeFieldId?: string
+}) {
   const { t } = useTranslation()
+  const fields = useTicketFields().filter((f) => f.id !== excludeFieldId)
+  const plain = conditionFields.filter((x) => x.field !== fieldCondition && !exclude.includes(x.field))
+  const choices = [
+    ...plain.map((x) => ({ value: x.field, label: t(`rules.fields.${x.field}`) })),
+    ...(fields.length
+      ? [{ label: t('rules.ticketFields'), options: fields.map((f) => ({ value: fieldKey(f.id), label: `${t('rules.fieldPrefix')}: ${f.name}` })) }]
+      : []),
+  ]
   return (
     <div className="rule-group">
       <div className="rule-subhead">{title}</div>
       {items.map((item, i) => {
-        const field = conditionFields.find((x) => x.field === item.field)!
         const update = (patch: Partial<RuleCondition>) => onChange(items.map((x, j) => (j === i ? { ...x, ...patch } : x)))
+        const ticketField = item.field === fieldCondition ? fields.find((f) => f.id === item.fieldId) : undefined
+        const field = conditionFields.find((x) => x.field === item.field)!
+        const operators = item.field === fieldCondition && ticketField?.type !== 'Text' ? ['eq', 'neq'] : field.operators
         return (
           <Row key={i} onRemove={() => onChange(items.filter((_, j) => j !== i))}>
             <Select
-              value={item.field}
-              onChange={(v) => update({ field: v, operator: conditionFields.find((x) => x.field === v)!.operators[0]!, value: null })}
-              options={conditionFields.map((x) => ({ value: x.field, label: t(`rules.fields.${x.field}`) }))}
+              value={item.field === fieldCondition ? fieldKey(item.fieldId) : item.field}
+              showSearch
+              optionFilterProp="label"
+              onChange={(v: string) => {
+                const fieldId = parseFieldKey(v)
+                if (fieldId !== undefined) update({ field: fieldCondition, fieldId, operator: 'eq', value: null })
+                else update({ field: v, fieldId: null, operator: conditionFields.find((x) => x.field === v)!.operators[0]!, value: null })
+              }}
+              options={choices}
             />
-            <Select
-              value={item.operator}
-              onChange={(v) => update({ operator: v })}
-              options={field.operators.map((o) => ({ value: o, label: t(`rules.operators.${o}`) }))}
-            />
-            <ValueInput kind={field.value} value={item.value} onChange={(value) => update({ value })} allowNone />
+            <Select value={item.operator} onChange={(v) => update({ operator: v })} options={operators.map((o) => ({ value: o, label: t(`rules.operators.${o}`) }))} />
+            {item.field === fieldCondition ? (
+              <FieldValueInput field={ticketField} value={item.value} onChange={(value) => update({ value })} noneLabel={t('rules.fieldEmpty')} />
+            ) : (
+              <ValueInput kind={field.value} value={item.value} onChange={(value) => update({ value })} allowNone />
+            )}
           </Row>
         )
       })}
@@ -272,15 +329,34 @@ function ConditionGroup({ title, items, onChange }: { title: string; items: Rule
 
 function ActionEditor({ action, onChange }: { action: RuleAction; onChange: (a: RuleAction) => void }) {
   const { t } = useTranslation()
+  const fields = useTicketFields().filter((f) => f.isActive)
   const kind = actionTypes.find((x) => x.type === action.type)?.value ?? 'None'
+  const choices = [
+    ...actionTypes.filter((x) => x.type !== setField).map((x) => ({ value: x.type, label: t(`rules.actions.${x.type}`) })),
+    ...(fields.length
+      ? [{ label: t('rules.ticketFields'), options: fields.map((f) => ({ value: fieldKey(f.id), label: `${t('rules.actions.set_ticket_field')}: ${f.name}` })) }]
+      : []),
+  ]
   return (
     <>
       <Select
-        value={action.type}
-        onChange={(type) => onChange({ type, value: null })}
-        options={actionTypes.map((x) => ({ value: x.type, label: t(`rules.actions.${x.type}`) }))}
+        value={action.type === setField ? fieldKey(action.fieldId) : action.type}
+        showSearch
+        optionFilterProp="label"
+        onChange={(v: string) => {
+          const fieldId = parseFieldKey(v)
+          onChange(fieldId !== undefined ? { type: setField, fieldId, value: null } : { type: v, value: null, fieldId: null })
+        }}
+        options={choices}
       />
-      {kind === 'Text' ? (
+      {action.type === 'set_subject' ? (
+        <div className="rule-message">
+          <Input value={action.value ?? ''} maxLength={255} placeholder={t('rules.subjectPlaceholder')} onChange={(e) => onChange({ ...action, value: e.target.value })} />
+          <Typography.Text type="secondary" style={{ fontSize: 12 }}>
+            {t('rules.subjectHelp')}
+          </Typography.Text>
+        </div>
+      ) : kind === 'Text' ? (
         <div className="rule-message">
           <Input.TextArea
             value={action.value ?? ''}
@@ -295,11 +371,120 @@ function ActionEditor({ action, onChange }: { action: RuleAction; onChange: (a: 
         </div>
       ) : kind === 'None' ? (
         <span />
+      ) : kind === 'Http' ? (
+        <HttpRequestEditor value={action.value ?? null} onChange={(value) => onChange({ ...action, value })} />
+      ) : kind === 'TicketField' ? (
+        <FieldValueInput
+          field={fields.find((f) => f.id === action.fieldId)}
+          value={action.value ?? null}
+          onChange={(value) => onChange({ ...action, value })}
+          noneLabel={t('rules.fieldClear')}
+          forAction
+        />
       ) : (
-        <ValueInput kind={kind} value={action.value ?? null} onChange={(value) => onChange({ ...action, value })} />
+        <ValueInput kind={kind} value={action.value ?? null} onChange={(value) => onChange({ ...action, value })} allowNone={action.type === 'set_group'} />
       )}
     </>
   )
+}
+
+/** Строки «поле → значение» тела запроса: держим массивом, чтобы поле можно было переименовать и оставить пустым. */
+type BodyRow = { key: string; value: string }
+
+/**
+ * HTTP-запрос: метод, адрес, заголовки «Имя: значение» и (у POST) поля тела, которое уходит JSON-ом.
+ * В адресе, заголовках и значениях — переменные. Сохранённые адрес и заголовки показываются замаскированными.
+ */
+function HttpRequestEditor({ value, onChange }: { value: string | null; onChange: (v: string) => void }) {
+  const { t } = useTranslation()
+  const parsed: HttpRequestConfig = (() => {
+    try {
+      return value ? (JSON.parse(value) as HttpRequestConfig) : { method: 'POST', url: '' }
+    } catch {
+      return { method: 'POST', url: '' }
+    }
+  })()
+  const [rows, setRows] = useState<BodyRow[]>(Object.entries(parsed.body ?? {}).map(([key, v]) => ({ key, value: v })))
+  const save = (patch: Partial<HttpRequestConfig>, bodyRows = rows) => {
+    const next = { ...parsed, ...patch }
+    const body = next.method === 'POST' ? Object.fromEntries(bodyRows.filter((r) => r.key.trim()).map((r) => [r.key.trim(), r.value])) : null
+    onChange(JSON.stringify({ ...next, body }))
+  }
+  const setBody = (next: BodyRow[]) => {
+    setRows(next)
+    save({}, next)
+  }
+  const headers = parsed.headers ?? []
+  return (
+    <div className="rule-message http-request">
+      <Space.Compact style={{ width: '100%' }}>
+        <Select value={parsed.method} onChange={(method) => save({ method })} options={[{ value: 'GET' }, { value: 'POST' }].map((o) => ({ ...o, label: o.value }))} style={{ width: 100 }} />
+        <Input value={parsed.url} placeholder="https://…" maxLength={2000} onChange={(e) => save({ url: e.target.value })} />
+      </Space.Compact>
+      <div className="http-subhead">{t('rules.httpHeaders')}</div>
+      {headers.map((h, i) => (
+        <div key={i} className="http-row">
+          <Input value={h} placeholder="Authorization: Bearer …" onChange={(e) => save({ headers: headers.map((x, j) => (j === i ? e.target.value : x)) })} />
+          <Button type="text" icon={<MinusOutlined />} onClick={() => save({ headers: headers.filter((_, j) => j !== i) })} aria-label={t('rules.remove')} />
+        </div>
+      ))}
+      <Button size="small" icon={<PlusOutlined />} onClick={() => save({ headers: [...headers, ''] })}>
+        {t('rules.httpAddHeader')}
+      </Button>
+      {parsed.method === 'POST' && (
+        <>
+          <div className="http-subhead">{t('rules.httpBody')}</div>
+          {rows.map((r, i) => (
+            <div key={i} className="http-row body">
+              <Input value={r.key} placeholder={t('rules.httpField')} onChange={(e) => setBody(rows.map((x, j) => (j === i ? { ...x, key: e.target.value } : x)))} />
+              <Input value={r.value} placeholder={t('rules.valuePlaceholder')} onChange={(e) => setBody(rows.map((x, j) => (j === i ? { ...x, value: e.target.value } : x)))} />
+              <Button type="text" icon={<MinusOutlined />} onClick={() => setBody(rows.filter((_, j) => j !== i))} aria-label={t('rules.remove')} />
+            </div>
+          ))}
+          <Button size="small" icon={<PlusOutlined />} onClick={() => setBody([...rows, { key: '', value: '' }])}>
+            {t('rules.httpAddField')}
+          </Button>
+        </>
+      )}
+      <Typography.Text type="secondary" style={{ fontSize: 12 }}>
+        {t('rules.httpHelp')}
+      </Typography.Text>
+    </div>
+  )
+}
+
+/**
+ * Значение доп. поля: вариант списка, да / нет у флажка, текст. «none» — значения нет (в действии — стереть).
+ * Удалённые варианты в списке не предлагаются.
+ */
+function FieldValueInput({
+  field,
+  value,
+  onChange,
+  noneLabel,
+  forAction,
+}: {
+  field: TicketField | undefined
+  value: string | null
+  onChange: (v: string | null) => void
+  noneLabel: string
+  forAction?: boolean
+}) {
+  const { t } = useTranslation()
+  if (!field) return <Select disabled placeholder={t('rules.chooseField')} />
+  if (field.type === 'Text')
+    return <Input value={value ?? ''} maxLength={255} onChange={(e) => onChange(e.target.value)} placeholder={t('rules.valuePlaceholder')} />
+  const options =
+    field.type === 'Checkbox'
+      ? [
+          { value: 'true', label: t('rules.yes') },
+          { value: 'false', label: t('rules.no') },
+        ]
+      : [
+          { value: 'none', label: noneLabel },
+          ...field.options.map((o) => ({ value: o.id, label: o.isHidden && !forAction ? `${o.name} (${t('fields.hiddenOption')})` : o.name })),
+        ]
+  return <Select value={value ?? undefined} placeholder={t('rules.choose')} onChange={(v) => onChange(v)} options={options} showSearch optionFilterProp="label" />
 }
 
 /** Поле значения: список или текст, в зависимости от того, что ждёт условие или действие. */
@@ -319,8 +504,8 @@ function ValueInput({
   const bots = useQuery({ queryKey: ['telegramBots'], queryFn: settingsApi.telegramBots, enabled: kind === 'Channel' })
   const whatsApp = useQuery({ queryKey: ['whatsAppChannels'], queryFn: settingsApi.whatsAppChannels, enabled: kind === 'Channel' })
   const sites = useQuery({ queryKey: ['sites'], queryFn: settingsApi.sites, enabled: kind === 'Site' })
-  const users = useQuery({ queryKey: ['users'], queryFn: settingsApi.users, enabled: kind === 'User' })
-  const groups = useQuery({ queryKey: ['groups'], queryFn: settingsApi.groups, enabled: kind === 'Group' })
+  const users = useQuery({ queryKey: ['users'], queryFn: settingsApi.users, enabled: kind === 'User' || kind === 'Agents' })
+  const groups = useQuery({ queryKey: ['groups'], queryFn: settingsApi.groups, enabled: kind === 'Group' || kind === 'Agents' })
 
   const select = (options: { value: string; label: string }[]) => (
     <Select value={value ?? undefined} placeholder={t('rules.choose')} onChange={(v) => onChange(v)} options={options} showSearch optionFilterProp="label" />
@@ -351,6 +536,25 @@ function ValueInput({
         ...(allowNone ? [{ value: 'none', label: t('ticket.noGroup') }] : []),
         ...(groups.data ?? []).map((g) => ({ value: g.id, label: g.name })),
       ])
+    case 'Agents':
+      // Распределение: группы и сотрудники, значение — «group:<id>,user:<id>».
+      return (
+        <Select
+          mode="multiple"
+          value={value ? value.split(',').filter(Boolean) : []}
+          placeholder={t('rules.chooseAgents')}
+          onChange={(v: string[]) => onChange(v.length ? v.join(',') : null)}
+          showSearch
+          optionFilterProp="label"
+          options={[
+            { label: t('rules.agentGroups'), options: (groups.data ?? []).map((g) => ({ value: `group:${g.id}`, label: g.name })) },
+            {
+              label: t('rules.agents'),
+              options: (users.data ?? []).filter((u) => !u.isBlocked).map((u) => ({ value: `user:${u.id}`, label: u.fullName })),
+            },
+          ]}
+        />
+      )
     case 'Boolean':
       return select([
         { value: 'true', label: t('rules.yes') },

@@ -17,7 +17,8 @@ internal sealed class DomainExceptionHandler(IProblemDetailsService problemDetai
                 or ErrorCodes.SiteNotFound or ErrorCodes.KeyNotFound or ErrorCodes.UserNotFound
                 or ErrorCodes.WidgetNotFound or ErrorCodes.BotNotFound or ErrorCodes.WhatsAppChannelNotFound
                 or ErrorCodes.EmailChannelNotFound
-                or ErrorCodes.RuleNotFound or ErrorCodes.GroupNotFound => StatusCodes.Status404NotFound,
+                or ErrorCodes.RuleNotFound or ErrorCodes.GroupNotFound
+                or ErrorCodes.TicketFieldNotFound => StatusCodes.Status404NotFound,
             ErrorCodes.TicketClosed or ErrorCodes.AliasRequired or ErrorCodes.SiteCodeTaken
                 or ErrorCodes.LoginTaken or ErrorCodes.LastAdmin or ErrorCodes.BotTaken or ErrorCodes.PhoneTaken
                 or ErrorCodes.MailboxTaken or ErrorCodes.ClientIdTaken

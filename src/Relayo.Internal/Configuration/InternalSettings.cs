@@ -29,7 +29,8 @@ public sealed record InternalSettings(
     string? WidgetFilesBaseUrl,
     AttachmentLimits Attachments,
     RedisSettings? Redis,
-    WhatsAppGatewaySettings? WhatsAppGateway = null)
+    WhatsAppGatewaySettings? WhatsAppGateway = null,
+    string? AdminBaseUrl = null)
 {
     public static InternalSettings Load(IConfiguration configuration, bool isDevelopment)
     {
@@ -81,10 +82,24 @@ public sealed record InternalSettings(
             LoadAttachments(config),
             // Без Redis — один экземпляр: realtime операторов, лимиты и опрос Telegram в пределах процесса.
             RedisSettings.Load(config),
-            LoadWhatsAppGateway(config));
+            LoadWhatsAppGateway(config),
+            // Ссылка на тикет в текстах и запросах правил ({ticket.url}).
+            LoadAdminBaseUrl(config));
 
         config.ThrowIfInvalid();
         return settings;
+    }
+
+    /// <summary>Адрес админки, как его открывают сотрудники (https://relayo.example.com): для ссылок на тикет.</summary>
+    private static string? LoadAdminBaseUrl(RelayoConfig config)
+    {
+        var value = config.Optional("ADMIN_BASE_URL");
+        if (value is null)
+            return null;
+        if (Uri.TryCreate(value, UriKind.Absolute, out var uri) && uri.Scheme is "http" or "https")
+            return value.TrimEnd('/');
+        config.AddError($"ADMIN_BASE_URL must be an absolute http(s) URL, got '{value}'");
+        return null;
     }
 
     /// <summary>

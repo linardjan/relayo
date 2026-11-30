@@ -7,6 +7,7 @@ import { clientsApi } from '../api/clients'
 import { ticketsApi, type TicketDetails } from '../api/tickets'
 import { errorText } from '../settings/errors'
 import { ClientStatusTag } from '../clients/ClientStatusTag'
+import { TicketFields } from './TicketFields'
 import { formatDateTime } from '../format'
 import { statusColor } from './status'
 import { ChannelIcon, PersonAvatar } from './visuals'
@@ -35,7 +36,12 @@ export function ClientPanel({ details }: { details: TicketDetails }) {
         {
           key: 'ticket',
           label: t('inbox.panel.ticket'),
-          children: <TicketSection details={details} />,
+          children: (
+            <>
+              <TicketSection details={details} />
+              <TicketFields ticketId={ticket.id} />
+            </>
+          ),
         },
         {
           key: 'client',
@@ -124,7 +130,10 @@ export function ClientPanel({ details }: { details: TicketDetails }) {
   )
 }
 
-/** Поля тикета: группа (очередь), тема и откуда тикет — для перенесённых из Usedesk; страница, с которой писал клиент. */
+/**
+ * Поля тикета: группа (очередь), тема и откуда тикет — для перенесённых из Usedesk; страница, с которой писал клиент.
+ * Доп. поля — ниже, отдельным блоком (TicketFields).
+ */
 function TicketSection({ details }: { details: TicketDetails }) {
   const { t } = useTranslation()
   const { message } = AntApp.useApp()

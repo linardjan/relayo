@@ -59,6 +59,14 @@ public sealed class RelayoDbContext(DbContextOptions<RelayoDbContext> options) :
 
     public DbSet<RuleExecution> RuleExecutions => Set<RuleExecution>();
 
+    public DbSet<RuleDistributionCursor> RuleDistributionCursors => Set<RuleDistributionCursor>();
+
+    public DbSet<Fields.TicketField> TicketFields => Set<Fields.TicketField>();
+
+    public DbSet<Fields.TicketFieldOption> TicketFieldOptions => Set<Fields.TicketFieldOption>();
+
+    public DbSet<Fields.TicketFieldValue> TicketFieldValues => Set<Fields.TicketFieldValue>();
+
     protected override void OnModelCreating(ModelBuilder modelBuilder) =>
         modelBuilder.ApplyConfigurationsFromAssembly(typeof(RelayoDbContext).Assembly);
 }

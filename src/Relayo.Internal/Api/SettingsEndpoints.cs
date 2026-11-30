@@ -3,6 +3,7 @@ using Relayo.Core;
 using Relayo.Core.Auth;
 using Relayo.Core.Channels;
 using Relayo.Core.Directory;
+using Relayo.Core.Fields;
 using Relayo.Core.Sites;
 using Relayo.Core.Users;
 using Relayo.Internal.Channels.Email;
@@ -207,6 +208,22 @@ internal static class SettingsEndpoints
             CancellationToken ct) =>
         {
             await service.SetPasswordAsync(id, r.Password, ct);
+            return Results.NoContent();
+        });
+
+        // Доп. поля тикета
+        settings.MapGet("/ticket-fields", (TicketFieldService service, CancellationToken ct) => service.ListAsync(ct));
+        settings.MapGet("/ticket-fields/{id:guid}", (Guid id, TicketFieldService service, CancellationToken ct) =>
+            service.GetAsync(id, ct));
+        settings.MapPost("/ticket-fields", (TicketFieldInput input, TicketFieldService service, CancellationToken ct) =>
+            service.CreateAsync(input, ct));
+        settings.MapPut("/ticket-fields/{id:guid}", (Guid id, TicketFieldInput input, TicketFieldService service,
+            CancellationToken ct) => service.UpdateAsync(id, input, ct));
+        settings.MapPut("/ticket-fields/order", (IReadOnlyList<Guid> order, TicketFieldService service, CancellationToken ct) =>
+            service.ReorderAsync(order, ct));
+        settings.MapDelete("/ticket-fields/{id:guid}", async (Guid id, TicketFieldService service, CancellationToken ct) =>
+        {
+            await service.DeleteAsync(id, ct);
             return Results.NoContent();
         });
 

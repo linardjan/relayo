@@ -6,6 +6,7 @@ import { useTranslation } from 'react-i18next'
 import { Link, useNavigate, useParams } from 'react-router'
 import { ApiError } from '../api/client'
 import { clientsApi } from '../api/clients'
+import { TicketFields } from '../inbox/TicketFields'
 import { ticketsApi, type OperatorMessage, type TicketDetails, type TicketStatus, type TicketSummary } from '../api/tickets'
 import { useAuth } from '../auth/AuthContext'
 import { AliasModal } from '../inbox/AliasModal'
@@ -138,7 +139,7 @@ export function RequestPage() {
           </div>
 
           <div className="request-fields">
-            <span>{t('requests.customFields')}</span> <SoonTag />
+            <TicketFields ticketId={ticket.id} inline />
           </div>
           <div className="request-tags">
             <Space>

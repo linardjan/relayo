@@ -3,6 +3,7 @@ import { HttpTransportType, HubConnectionBuilder, LogLevel } from '@microsoft/si
 import { useQueryClient } from '@tanstack/react-query'
 import { getAccessToken, refreshSession } from '../api/client'
 import type { OperatorMessage, TicketDetails, TicketSummary } from '../api/tickets'
+import { ticketFieldsKey } from './TicketFields'
 
 /** Тикет изменился: прежнее состояние из списка (если было) и новое. */
 export type TicketChangedHandler = (previous: TicketSummary | undefined, next: TicketSummary) => void
@@ -35,6 +36,8 @@ export function useOperatorHub(onTicketChanged?: TicketChangedHandler) {
       handler.current?.(previous, ticket)
       void queryClient.invalidateQueries({ queryKey: ['tickets'] })
       queryClient.setQueryData<TicketDetails>(['ticket', ticket.id], (old) => (old ? { ...old, ticket } : old))
+      // Доп. поля: их поменял другой сотрудник или правило, а условия показа зависят от группы, статуса, исполнителя.
+      void queryClient.invalidateQueries({ queryKey: ticketFieldsKey(ticket.id) })
     })
 
     hub.on('messageCreated', ({ ticketId, message }: { ticketId: string; message: OperatorMessage }) => {

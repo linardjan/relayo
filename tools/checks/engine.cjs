@@ -137,6 +137,131 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
   check('set_vip: client marked VIP', /^(1|true|t)$/.test(vip), vip)
   await call('DELETE', `/api/settings/groups/${group.id}`)
 
+  // 7b. Группа и тема: правило переводит тикет в группу и задаёт тему с переменными
+  for (const r of (await call('GET', '/api/automation/rules')).body) await call('DELETE', `/api/automation/rules/${r.id}`)
+  const queue = (await call('POST', '/api/settings/groups', { name: `Queue check ${Date.now() % 100000}` })).body
+  const longSubject = await rule('Too long subject', { whenAll: [{ type: 'client_message' }], actions: [{ type: 'set_subject', value: 'x'.repeat(256) }] })
+  check('set_subject: longer than 255 rejected', longSubject.status === 400, longSubject.body?.title)
+  await rule('Group and subject', {
+    whenAll: [{ type: 'ticket_created' }],
+    actions: [{ type: 'set_group', value: queue.id }, { type: 'set_subject', value: 'Chat #{ticket.number}' }],
+  })
+  const v9 = await visitor()
+  const text9 = `group me ${Date.now() % 100000}`
+  await say(v9, text9)
+  await sleep(2000)
+  const t9 = await ticketOf(text9)
+  check('set_group: ticket moved to the group', t9?.groupId === queue.id && t9.groupName === queue.name, JSON.stringify({ group: t9?.groupName }))
+  check('set_subject: subject with variables', t9?.subject === `Chat #${t9?.number}`, t9?.subject)
+  for (const r of (await call('GET', '/api/automation/rules')).body) await call('DELETE', `/api/automation/rules/${r.id}`)
+  await rule('Clear group', { whenAll: [{ type: 'client_message' }], actions: [{ type: 'set_group', value: 'none' }] })
+  await say(v9, 'clear the group')
+  await sleep(2000)
+  check('set_group none: group removed', (await ticketOf('clear the group'))?.groupId === null)
+  for (const r of (await call('GET', '/api/automation/rules')).body) await call('DELETE', `/api/automation/rules/${r.id}`)
+  await call('DELETE', `/api/settings/groups/${queue.id}`)
+
+  // 7c. Распределение среди тех, кто в сети: наименее загруженному и по кругу; никого в сети — тикет в очереди.
+  // Два проверочных сотрудника заводятся один раз и после проверки блокируются (у них остаётся история тикетов).
+  const db = (sql) => require('child_process').execFileSync('node', [require('path').join(__dirname, 'db.cjs'), sql], { encoding: 'utf8' }).trim()
+  const pool = (await call('POST', '/api/settings/groups', { name: `Distribution check ${Date.now() % 100000}` })).body
+  const agents = []
+  for (const login of ['dist-check-a', 'dist-check-b']) {
+    let u = (await call('GET', '/api/settings/users')).body.find((x) => x.login === login)
+    if (!u) u = (await call('POST', '/api/settings/users', { login, fullName: login, role: 'Operator', alias: login, password: `Pw-${Math.random()}-check` })).body
+    await call('PUT', `/api/settings/users/${u.id}`, { fullName: login, alias: login, role: 'Operator', isBlocked: false, profile: { groupIds: [pool.id] } })
+    await call('PUT', `/api/settings/users/${u.id}/status`, { status: 'Online' })
+    agents.push(u.id)
+  }
+  // Нагрузка с прошлых прогонов не должна влиять: закрываем их открытые тикеты.
+  db(`UPDATE tickets SET status = 'Closed' WHERE assignee_id IN ('${agents.join("','")}') AND status <> 'Closed'`)
+  const ticketsBy = async (prefix, n) => {
+    const out = []
+    for (let i = 0; i < n; i++) {
+      const text = `${prefix} ${i} ${Date.now() % 100000}`
+      await say(await visitor(), text)
+      await sleep(1500)
+      out.push(await ticketOf(text))
+    }
+    return out
+  }
+  for (const r of (await call('GET', '/api/automation/rules')).body) await call('DELETE', `/api/automation/rules/${r.id}`)
+  const badPool = await rule('Bad pool', { whenAll: [{ type: 'ticket_created' }], actions: [{ type: 'assign_least_busy', value: 'group:00000000-0000-0000-0000-000000000001' }] })
+  check('distribution: unknown group rejected', badPool.status === 400, badPool.body?.title)
+  await rule('Least busy', { whenAll: [{ type: 'ticket_created' }], actions: [{ type: 'assign_least_busy', value: `group:${pool.id}` }] })
+  const least = await ticketsBy('least busy', 3)
+  const leastIds = least.map((t) => t?.assigneeId)
+  check('least busy: two tickets go to different agents', leastIds[0] && leastIds[1] && leastIds[0] !== leastIds[1] && agents.includes(leastIds[0]) && agents.includes(leastIds[1]), JSON.stringify(leastIds))
+  check('least busy: the third goes to an agent of the group', agents.includes(leastIds[2]), String(leastIds[2]))
+
+  for (const r of (await call('GET', '/api/automation/rules')).body) await call('DELETE', `/api/automation/rules/${r.id}`)
+  db(`UPDATE tickets SET status = 'Closed' WHERE assignee_id IN ('${agents.join("','")}') AND status <> 'Closed'`)
+  await rule('Round robin', { whenAll: [{ type: 'ticket_created' }], actions: [{ type: 'assign_round_robin', value: `user:${agents[0]},user:${agents[1]}` }] })
+  const robin = (await ticketsBy('round robin', 3)).map((t) => t?.assigneeId)
+  check('round robin: agents take turns', robin[0] !== robin[1] && robin[2] === robin[0] && agents.includes(robin[0]) && agents.includes(robin[1]), JSON.stringify(robin))
+
+  for (const id of agents) await call('PUT', `/api/settings/users/${id}/status`, { status: 'Offline' })
+  const [offline] = await ticketsBy('nobody online', 1)
+  check('nobody online: the ticket stays in the queue', offline && offline.assigneeId === null, String(offline?.assigneeId))
+  const distLog = (await call('GET', '/api/automation/rules/log?days=1')).body
+  check('nobody online: the reason is in the rule log', distLog.some((e) => e.ticketNumber === offline?.number && /nobody of the agents is online/.test(e.details)), JSON.stringify(distLog.find((e) => e.ticketNumber === offline?.number)))
+
+  for (const r of (await call('GET', '/api/automation/rules')).body) await call('DELETE', `/api/automation/rules/${r.id}`)
+  db(`UPDATE tickets SET status = 'Closed' WHERE assignee_id IN ('${agents.join("','")}') AND status <> 'Closed'`)
+  for (const id of agents) await call('PUT', `/api/settings/users/${id}`, { fullName: 'Distribution check', alias: null, role: 'Operator', isBlocked: true, profile: { groupIds: [] } })
+  await call('DELETE', `/api/settings/groups/${pool.id}`)
+
+  // 7d. HTTP-запрос правила: приёмник на время проверки; адрес и заголовок — секреты (в админке маскируются, в БД
+  // зашифрованы); POST — тело JSON с переменными, GET — переменные в адресе; ответ 500 — повтор.
+  const received = []
+  let failNext = 1
+  const receiver = require('http').createServer((req, res) => {
+    let data = ''
+    req.on('data', (c) => (data += c))
+    req.on('end', () => {
+      received.push({ method: req.method, url: req.url, key: req.headers['x-check-key'], type: req.headers['content-type'], body: data })
+      if (req.url.startsWith('/flaky') && failNext-- > 0) { res.statusCode = 500; return res.end('fail') }
+      res.end('ok')
+    })
+  })
+  await new Promise((r) => receiver.listen(5399, r))
+  for (const r of (await call('GET', '/api/automation/rules')).body) await call('DELETE', `/api/automation/rules/${r.id}`)
+  const secretPath = `secret-path-${Date.now()}`
+  const httpRule = await rule('HTTP hooks', {
+    whenAll: [{ type: 'ticket_created' }],
+    actions: [
+      { type: 'http_request', value: JSON.stringify({ method: 'POST', url: `http://localhost:5399/flaky/${secretPath}`, headers: ['X-Check-Key: fake-secret-header'],
+        body: { ticket: '{ticket.number}', client: '{client.name}', link: '{ticket.url}' } }) },
+      { type: 'http_request', value: JSON.stringify({ method: 'GET', url: 'http://localhost:5399/get?text={client.name}-{ticket.number}' }) },
+    ],
+  })
+  check('http_request: rule saved', httpRule.status === 200, JSON.stringify(httpRule.body?.title ?? ''))
+  const shown = JSON.parse(httpRule.body.definition.actions[0].value)
+  check('http_request: URL and header masked in the admin', shown.url === 'http://localhost:5399/***' && shown.headers[0] === 'X-Check-Key: ***'
+    && !JSON.stringify(httpRule.body).includes(secretPath) && !JSON.stringify(httpRule.body).includes('fake-secret-header'), JSON.stringify(shown))
+  const storedDefinition = db(`SELECT definition FROM rules WHERE id = '${httpRule.body.id}'`)
+  check('http_request: encrypted in the DB', !storedDefinition.includes(secretPath) && !storedDefinition.includes('fake-secret-header') && storedDefinition.includes('enc:'))
+  // Сохранение без изменений из админки (с масками) — ничего не меняет и не теряет секрет.
+  const resaved = await call('PUT', `/api/automation/rules/${httpRule.body.id}`, { ...httpRule.body, definition: httpRule.body.definition })
+  check('http_request: saving the masked request keeps it', resaved.status === 200 && db(`SELECT definition FROM rules WHERE id = '${httpRule.body.id}'`) === storedDefinition,
+    JSON.stringify(resaved.body?.title ?? ''))
+  // Анонимный посетитель: имени нет, {client.name} пустой (как в автоответах); кодирование адреса проверяют модульные тесты.
+  const v10 = await visitor()
+  const text10 = `http hook ${Date.now() % 100000}`
+  await say(v10, text10)
+  await sleep(9000)
+  const t10 = await ticketOf(text10)
+  const posts = received.filter((r) => r.method === 'POST')
+  const post = posts.at(-1)
+  const body = post ? JSON.parse(post.body) : {}
+  check('http_request POST: retried after 500, body JSON with variables, header sent', posts.length === 2 && post.url === `/flaky/${secretPath}`
+    && post.key === 'fake-secret-header' && /application\/json/.test(post.type) && body.ticket === String(t10?.number) && body.client === '',
+    JSON.stringify(received.map((r) => ({ ...r, body: r.body.slice(0, 120) }))))
+  const get = received.find((r) => r.method === 'GET')
+  check('http_request GET: variables in the URL', get && get.url === `/get?text=-${t10?.number}`, get?.url)
+  receiver.close()
+  for (const r of (await call('GET', '/api/automation/rules')).body) await call('DELETE', `/api/automation/rules/${r.id}`)
+
   // 8. Таймер: оператор не ответил 1 минуту
   for (const r of (await call('GET', '/api/automation/rules')).body) await call('DELETE', `/api/automation/rules/${r.id}`)
   await rule('No reply 1 min', { whenAll: [{ type: 'no_operator_reply', minutes: 1 }], actions: [{ type: 'send_message', value: 'Sorry for the wait' }] })

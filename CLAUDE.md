@@ -13,7 +13,7 @@
 
 | Где | Что |
 |---|---|
-| `src/Relayo.Core` | Домен и EF Core (MS SQL Server, snake_case). Папки по областям: `Conversations`, `Clients`, `Channels`, `Sites` (виджеты и их `WidgetOptions`), `Files` (вложения), `Users`, `Directory` (LDAP), `Automation` (правила), `Auth`, `Security`, `Data` (конфигурации, миграции, DevSeed, `DbLocks`) |
+| `src/Relayo.Core` | Домен и EF Core (MS SQL Server, snake_case). Папки по областям: `Conversations`, `Clients`, `Channels`, `Sites` (виджеты и их `WidgetOptions`), `Files` (вложения), `Fields` (доп. поля тикета), `Users`, `Directory` (LDAP), `Automation` (правила), `Auth`, `Security`, `Data` (конфигурации, миграции, DevSeed, `DbLocks`) |
 | `src/Relayo.Internal` | Внутренний сервис: API админки `:5100` (`Api/*Endpoints.cs`), gRPC `:5101` для Public, SignalR `OperatorHub`, Wolverine-обработчики, Telegram (`Channels/Telegram`), правила (`Automation/RuleRunner.cs`), S3 (`Storage`), временный импорт из Usedesk (`Usedesk`, MySQL) |
 | `src/Relayo.Public` | Публичный сервис `:5200`: API виджета, `WidgetHub`, вебхук Telegram. **Без доступа к БД** — всё через gRPC к Internal (это проверяет `ArchitectureTests`) |
 | `src/Relayo.WhatsApp` | Шлюз WhatsApp на Node.js (Baileys, протокол WhatsApp Web) `:5400`: номера по QR-коду, входящие → `POST /api/whatsapp-gateway/...` Internal, ответы ← очередь `whatsapp-outgoing`. Ключ `WHATSAPP_GATEWAY_KEY`, сессии в `sessions/` (не коммитить). Один экземпляр |
@@ -45,7 +45,7 @@
   в HTTP их переводит `DomainExceptionHandler`. Сервисы Core регистрируются в `CoreServiceCollectionExtensions`.
 - Эндпоинты — minimal API в `Api/*Endpoints.cs`, права через политики (`SettingsEndpoints.AdminPolicy` и т. п.).
 - Изменения домена, на которые реагируют другие части (realtime, правила, Telegram), публикуются событиями Wolverine
-  (`ConversationEvents`, `AutomationEvents`); долгие действия — durable-очереди (`telegram-outgoing`, `rules`).
+  (`ConversationEvents`, `AutomationEvents`); долгие действия — durable-очереди (`telegram-outgoing`, `rules`, `rule-http`).
 - Новое поле в БД — миграция в `src/Relayo.Core/Data/Migrations`; у новых NOT NULL колонок задавать default и заполнять старые строки.
   Миграции применяются при старте Internal. Удалить уже применённую миграцию нельзя — делаем следующую.
   До первого выпуска все миграции объединены в одну `Initial` (26.11.2026): база, созданная прежними миграциями,
