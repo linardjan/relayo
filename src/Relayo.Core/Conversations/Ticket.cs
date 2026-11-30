@@ -384,6 +384,17 @@ public sealed class Message
         CreatedAt = now,
     };
 
+    /// <summary>Внутренняя заметка правила: без автора-сотрудника, видят только сотрудники.</summary>
+    public static Message AutomationNote(Chat chat, string text, DateTimeOffset now) => new()
+    {
+        ChatId = chat.Id,
+        Author = MessageAuthor.Operator,
+        Channel = Channel.Widget,
+        Text = text,
+        CreatedAt = now,
+        Visibility = MessageVisibility.Internal,
+    };
+
     /// <summary>Внутренняя заметка оператора: её видят только сотрудники.</summary>
     public static Message Note(Chat chat, Guid operatorId, string text, DateTimeOffset now) => new()
     {

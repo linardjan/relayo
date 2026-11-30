@@ -59,3 +59,39 @@ VALUES
 INSERT INTO messenger_settings (id, company_id, facebook_url, vk_url, viber_url, tg_url, channel_id, active_json) VALUES
   (1, 7, '', 'https://vk.com/example', 'viber://chat?number=79990000000', 'https://t.me/relayo_fake_bot', 11,
    '[{"type":"CHAT_CALLBACK_FORM"},{"type":"TG","externalLink":"https://t.me/relayo_fake_bot"},{"type":"WHATSAPP","externalLink":"79990000000"},{"type":"VK"},{"type":"VIBER"}]');
+
+-- Правила. Порядок применения — position, затем id: 302, 303, 301, 304.
+-- 301 переносится целиком (после виджета канала 11), 302 — выключенным (доп. поле и теги), 303 — таймер с назначением
+-- (после сотрудника 101), 304 выключен в Usedesk, 305 удалён, 306 — чужой компании.
+INSERT INTO triggers (id, company_id, name, description, enabled, manual_starting, position, use_word_forms, ignore_html, is_time_based, deleted) VALUES
+  (301, 7, 'Автоответ про оплату', '<p>Отвечает в чате сайта</p>', 1, 0, 2, 1, 1, 0, 0),
+  (302, 7, 'Бот выбора языка', NULL, 1, 0, 1, 0, 1, 0, 0),
+  (303, 7, 'Клиент ждёт 15 минут', NULL, 1, 0, 1, 0, 1, 1, 0),
+  (304, 7, 'Закрытие — VIP', NULL, 0, 0, 3, 0, 1, 0, 0),
+  (305, 7, 'Удалённое', NULL, 1, 0, 0, 0, 1, 0, 1),
+  (306, 8, 'Чужое правило', NULL, 1, 0, 0, 0, 1, 0, 0);
+
+INSERT INTO trigger_targets (trigger_id, `boolean`, target, `condition`, value, new_value) VALUES
+  (301, 'and', 'message_from_client', NULL, NULL, NULL),
+  (302, 'and', 'message_from_client', NULL, NULL, NULL),
+  (303, 'and', 'last_client_commented_at', 'datetime_more_than', '15м', NULL),
+  (304, 'and', 'ticket_changed', 'status_id', '__no_value__', '3'),
+  (305, 'and', 'message_from_client', NULL, NULL, NULL),
+  (306, 'and', 'message_from_client', NULL, NULL, NULL);
+
+INSERT INTO trigger_conditions (trigger_id, `boolean`, target, target_subtype, `condition`, value) VALUES
+  (301, 'and', 'channel', NULL, 'equals', '11'),
+  (301, 'or', 'comment', NULL, 'text_contains', 'оплата'),
+  (301, 'or', 'comment', NULL, 'text_contains', 'платёж'),
+  (302, 'and', 'ticket_field__55', NULL, 'ticket_field_equals', '420'),
+  (303, 'and', 'group', NULL, 'group_equals', '1');
+
+INSERT INTO trigger_actions (trigger_id, action, value, post_body) VALUES
+  (301, 'create_comment', '<p>Здравствуйте!</p><p>Проверим оплату и ответим.</p>', NULL),
+  (301, 'update_status', '6', NULL),
+  (302, 'add_tags', 'ru', NULL),
+  (302, 'create_comment', 'Выберите язык / Choose a language', NULL),
+  (303, 'update_assignee', '101', NULL),
+  (303, 'create_private_comment', 'Клиент ждёт ответа больше 15 минут', NULL),
+  (304, 'client_vip', '1', NULL),
+  (306, 'create_comment', 'Чужое', NULL);

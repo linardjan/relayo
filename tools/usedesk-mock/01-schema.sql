@@ -426,3 +426,55 @@ CREATE TABLE `users_guid_migration` (
   PRIMARY KEY (`id`),
   KEY `original_id` (`original_id`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- Правила. Столбцы — по разбору DDL в docs/usedesk-migration.md (2.12); типы приближённые.
+CREATE TABLE `triggers` (
+  `id` int unsigned NOT NULL AUTO_INCREMENT,
+  `company_id` int unsigned NOT NULL,
+  `name` varchar(255) COLLATE utf8mb4_unicode_ci NOT NULL,
+  `description` text COLLATE utf8mb4_unicode_ci,
+  `enabled` tinyint(1) NOT NULL DEFAULT '1',
+  `manual_starting` tinyint(1) NOT NULL DEFAULT '0',
+  `position` int NOT NULL DEFAULT '0',
+  `use_word_forms` tinyint(1) NOT NULL DEFAULT '0',
+  `ignore_html` tinyint(1) NOT NULL DEFAULT '1',
+  `is_time_based` tinyint(1) NOT NULL DEFAULT '0',
+  `deleted` tinyint(1) NOT NULL DEFAULT '0',
+  PRIMARY KEY (`id`),
+  KEY `company_id` (`company_id`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE `trigger_targets` (
+  `id` int unsigned NOT NULL AUTO_INCREMENT,
+  `trigger_id` int unsigned NOT NULL,
+  `boolean` enum('and','or') COLLATE utf8mb4_unicode_ci NOT NULL DEFAULT 'and',
+  `target` varchar(255) COLLATE utf8mb4_unicode_ci NOT NULL,
+  `condition` varchar(255) COLLATE utf8mb4_unicode_ci DEFAULT NULL,
+  `value` text COLLATE utf8mb4_unicode_ci,
+  `new_value` text COLLATE utf8mb4_unicode_ci,
+  PRIMARY KEY (`id`),
+  KEY `trigger_id` (`trigger_id`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE `trigger_conditions` (
+  `id` int unsigned NOT NULL AUTO_INCREMENT,
+  `trigger_id` int unsigned NOT NULL,
+  `boolean` enum('and','or') COLLATE utf8mb4_unicode_ci NOT NULL DEFAULT 'and',
+  `target` varchar(255) COLLATE utf8mb4_unicode_ci NOT NULL,
+  `target_subtype` varchar(255) COLLATE utf8mb4_unicode_ci DEFAULT NULL,
+  `condition` varchar(255) COLLATE utf8mb4_unicode_ci DEFAULT NULL,
+  `value` text COLLATE utf8mb4_unicode_ci,
+  `word_form` text COLLATE utf8mb4_unicode_ci,
+  PRIMARY KEY (`id`),
+  KEY `trigger_id` (`trigger_id`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE `trigger_actions` (
+  `id` int unsigned NOT NULL AUTO_INCREMENT,
+  `trigger_id` int unsigned NOT NULL,
+  `action` varchar(255) COLLATE utf8mb4_unicode_ci NOT NULL,
+  `value` text COLLATE utf8mb4_unicode_ci,
+  `post_body` text COLLATE utf8mb4_unicode_ci,
+  PRIMARY KEY (`id`),
+  KEY `trigger_id` (`trigger_id`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;

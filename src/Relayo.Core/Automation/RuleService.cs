@@ -81,6 +81,26 @@ public sealed class RuleService(RelayoDbContext db, TimeProvider time)
         return await GetAsync(rule.Id, ct);
     }
 
+    /// <summary>
+    /// Правило из Usedesk: встаёт в конец списка, как новое, и запоминает id Usedesk — повторный импорт его не дублирует.
+    /// </summary>
+    public async Task<Guid> ImportAsync(RuleInput input, int usedeskId, Guid? userId, CancellationToken ct)
+    {
+        if (await db.Rules.AnyAsync(r => r.UsedeskId == usedeskId, ct))
+            throw Invalid("Already imported");
+        var (name, description, definition) = await ValidateAsync(input, ct);
+        var now = time.GetUtcNow();
+        var position = (await db.Rules.MaxAsync(r => (int?)r.Position, ct) ?? -1) + 1;
+        var rule = new Rule(name, position, now);
+        rule.Update(name, description, input.IsEnabled, input.IsManual, input.UseWordForms, input.IgnoreHtml, input.StopProcessing, definition, now);
+        rule.LinkUsedesk(usedeskId);
+        db.Rules.Add(rule);
+        var userName = userId is { } id ? await UserNameAsync(id, ct) : "Usedesk import";
+        db.RuleRevisions.Add(new RuleRevision(rule.Id, userId, userName, $"Imported from Usedesk (rule #{usedeskId})", now));
+        await db.SaveChangesAsync(ct);
+        return rule.Id;
+    }
+
     public async Task<RuleView> UpdateAsync(Guid id, RuleInput input, Guid userId, CancellationToken ct)
     {
         var rule = await FindAsync(id, ct);
@@ -134,9 +154,11 @@ public sealed class RuleService(RelayoDbContext db, TimeProvider time)
         var actions = d.Actions ?? [];
         if (new[] { whenAll.Count, whenAny.Count, whatAll.Count, whatAny.Count, actions.Count }.Any(c => c > MaxItemsPerGroup))
             throw Invalid($"Up to {MaxItemsPerGroup} items per block");
-        if (whenAll.Count + whenAny.Count == 0 && !input.IsManual)
+        // Выключенное правило может быть черновиком: так переносятся правила Usedesk, у которых в Relayo
+        // нет пары ни одному событию или действию (docs/usedesk-migration.md, 2.12).
+        if (input.IsEnabled && whenAll.Count + whenAny.Count == 0 && !input.IsManual)
             throw Invalid("Add at least one event in “When” or mark the rule as manual");
-        if (actions.Count == 0)
+        if (input.IsEnabled && actions.Count == 0)
             throw Invalid("Add at least one action in “Do”");
 
         foreach (var trigger in whenAll.Concat(whenAny))
@@ -210,6 +232,9 @@ public sealed class RuleService(RelayoDbContext db, TimeProvider time)
             RuleValueKind.User => value == "none"
                                   || (Guid.TryParse(value, out var userId) && await db.Users.AnyAsync(u => u.Id == userId, ct)),
             RuleValueKind.Channel => await ChannelExistsAsync(value, ct),
+            // «none» — тикет не в группе.
+            RuleValueKind.Group => value == "none"
+                                   || (Guid.TryParse(value, out var groupId) && await db.AgentGroups.AnyAsync(g => g.Id == groupId, ct)),
             _ => false,
         };
         if (!ok)

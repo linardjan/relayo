@@ -72,6 +72,11 @@ public sealed class Rule
 
     public DateTimeOffset UpdatedAt { get; private set; }
 
+    /// <summary>id правила в Usedesk (triggers.id): по нему повторный импорт не создаёт дублей.</summary>
+    public int? UsedeskId { get; private set; }
+
+    public void LinkUsedesk(int usedeskId) => UsedeskId = usedeskId;
+
     public void Update(string name, string? description, bool enabled, bool manual, bool useWordForms, bool ignoreHtml,
         bool stopProcessing, RuleDefinition definition, DateTimeOffset now)
     {

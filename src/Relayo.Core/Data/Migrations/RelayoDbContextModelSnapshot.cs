@@ -124,11 +124,20 @@ namespace Relayo.Core.Data.Migrations
                         .HasColumnType("bit")
                         .HasColumnName("use_word_forms");
 
+                    b.Property<int?>("UsedeskId")
+                        .HasColumnType("int")
+                        .HasColumnName("usedesk_id");
+
                     b.HasKey("Id")
                         .HasName("pk_rules");
 
                     b.HasIndex("Position")
                         .HasDatabaseName("ix_rules_position");
+
+                    b.HasIndex("UsedeskId")
+                        .IsUnique()
+                        .HasDatabaseName("ix_rules_usedesk_id")
+                        .HasFilter("usedesk_id IS NOT NULL");
 
                     b.ToTable("rules", (string)null);
                 });

@@ -54,6 +54,25 @@ public class RuleMatcherTests
     }
 
     [Fact]
+    public void Text_not_equals()
+    {
+        Assert.True(RuleMatcher.MatchesText("neq", "hello", "hello world", false, true));
+        Assert.False(RuleMatcher.MatchesText("neq", "Hello  World", "hello world", false, true));
+    }
+
+    [Fact]
+    public void Group_condition_and_no_group()
+    {
+        var group = Guid.NewGuid();
+        var ctx = new RuleContext(Channel.Widget, null, Guid.NewGuid(), TicketStatus.New, null, false, "hi", null, group);
+        var rule = new Rule("r", 0, DateTimeOffset.UtcNow);
+        Assert.True(RuleMatcher.Matches(new RuleCondition("group", "eq", group.ToString()), ctx, rule));
+        Assert.False(RuleMatcher.Matches(new RuleCondition("group", "neq", group.ToString()), ctx, rule));
+        Assert.False(RuleMatcher.Matches(new RuleCondition("group", "eq", "none"), ctx, rule));
+        Assert.True(RuleMatcher.Matches(new RuleCondition("group", "eq", "none"), ctx with { GroupId = null }, rule));
+    }
+
+    [Fact]
     public void Variables_are_rendered() =>
         Assert.Equal("Hi Ivan, ticket #42 — Anna", RuleMatcher.Render("Hi {client.name}, ticket #{ticket.number} — {operator.alias}", "Ivan", "Anna", 42));
 }

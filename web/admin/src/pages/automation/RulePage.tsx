@@ -290,7 +290,7 @@ function ActionEditor({ action, onChange }: { action: RuleAction; onChange: (a: 
             onChange={(e) => onChange({ ...action, value: e.target.value })}
           />
           <Typography.Text type="secondary" style={{ fontSize: 12 }}>
-            {t('rules.messageHelp')}
+            {t(action.type === 'add_note' ? 'rules.noteHelp' : 'rules.messageHelp')}
           </Typography.Text>
         </div>
       ) : kind === 'None' ? (
@@ -320,6 +320,7 @@ function ValueInput({
   const whatsApp = useQuery({ queryKey: ['whatsAppChannels'], queryFn: settingsApi.whatsAppChannels, enabled: kind === 'Channel' })
   const sites = useQuery({ queryKey: ['sites'], queryFn: settingsApi.sites, enabled: kind === 'Site' })
   const users = useQuery({ queryKey: ['users'], queryFn: settingsApi.users, enabled: kind === 'User' })
+  const groups = useQuery({ queryKey: ['groups'], queryFn: settingsApi.groups, enabled: kind === 'Group' })
 
   const select = (options: { value: string; label: string }[]) => (
     <Select value={value ?? undefined} placeholder={t('rules.choose')} onChange={(v) => onChange(v)} options={options} showSearch optionFilterProp="label" />
@@ -344,6 +345,11 @@ function ValueInput({
       return select([
         ...(allowNone ? [{ value: 'none', label: t('ticket.unassigned') }] : []),
         ...(users.data ?? []).filter((u) => !u.isBlocked).map((u) => ({ value: u.id, label: u.fullName })),
+      ])
+    case 'Group':
+      return select([
+        ...(allowNone ? [{ value: 'none', label: t('ticket.noGroup') }] : []),
+        ...(groups.data ?? []).map((g) => ({ value: g.id, label: g.name })),
       ])
     case 'Boolean':
       return select([

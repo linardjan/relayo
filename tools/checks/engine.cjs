@@ -106,6 +106,37 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
   await sleep(2000)
   check('operator_replied rule closes ticket', (await call('GET', `/api/tickets/${t5.id}`)).body.ticket.status === 'Closed')
 
+  // 7a. Внутренняя заметка и VIP по группе тикета; выключенное правило без событий и действий — черновик
+  for (const r of (await call('GET', '/api/automation/rules')).body) await call('DELETE', `/api/automation/rules/${r.id}`)
+  const group = (await call('POST', '/api/settings/groups', { name: `Engine check ${Date.now() % 100000}` })).body
+  await rule('Note for group', {
+    whenAll: [{ type: 'client_message' }],
+    whatAll: [{ field: 'group', operator: 'eq', value: group.id }, { field: 'message_text', operator: 'neq', value: 'skip' }],
+    actions: [{ type: 'add_note', value: 'Ticket #{ticket.number} needs a check' }, { type: 'set_vip', value: 'true' }],
+  })
+  const draft = await rule('Draft', {}, { isEnabled: false })
+  check('disabled rule may have no events and actions', draft.status === 200, String(draft.status))
+  check('enabled rule needs an event', (await rule('No events', { actions: [{ type: 'unassign' }] })).status === 400)
+  const v8 = await visitor()
+  const text8 = `note me ${Date.now() % 100000}`
+  await say(v8, text8)
+  await sleep(1500)
+  const t8 = await ticketOf(text8)
+  const notesBefore = (await call('GET', `/api/tickets/${t8.id}`)).body.chats.flatMap((c) => c.messages).filter((m) => m.visibility === 'Internal').length
+  check('group condition: no group — rule skipped', notesBefore === 0, String(notesBefore))
+  await call('PUT', `/api/tickets/${t8.id}/group`, { groupId: group.id })
+  await say(v8, 'skip')
+  await sleep(1500)
+  check('text neq: rule skipped', (await call('GET', `/api/tickets/${t8.id}`)).body.chats.flatMap((c) => c.messages).every((m) => m.visibility !== 'Internal'))
+  await say(v8, 'now with a group')
+  await sleep(2000)
+  const notes8 = (await call('GET', `/api/tickets/${t8.id}`)).body.chats.flatMap((c) => c.messages).filter((m) => m.visibility === 'Internal')
+  check('add_note: internal note by the rule', notes8.length === 1 && notes8[0].text === `Ticket #${t8.number} needs a check` && notes8[0].automated, JSON.stringify(notes8))
+  check('add_note: client does not see the note', !(await history(v8)).some((m) => m.text.includes('needs a check')))
+  const vip = require('child_process').execFileSync('node', [require('path').join(__dirname, 'db.cjs'), `SELECT is_vip FROM clients WHERE id = '${t8.clientId}'`], { encoding: 'utf8' }).trim()
+  check('set_vip: client marked VIP', /^(1|true|t)$/.test(vip), vip)
+  await call('DELETE', `/api/settings/groups/${group.id}`)
+
   // 8. Таймер: оператор не ответил 1 минуту
   for (const r of (await call('GET', '/api/automation/rules')).body) await call('DELETE', `/api/automation/rules/${r.id}`)
   await rule('No reply 1 min', { whenAll: [{ type: 'no_operator_reply', minutes: 1 }], actions: [{ type: 'send_message', value: 'Sorry for the wait' }] })

@@ -1,3 +1,5 @@
+using System.Security.Claims;
+using Relayo.Core.Auth;
 using Relayo.Internal.Usedesk;
 
 namespace Relayo.Internal.Api;
@@ -19,8 +21,8 @@ internal static class UsedeskEndpoints
             return Results.NoContent();
         });
         usedesk.MapGet("/preview", (UsedeskImportService service, CancellationToken ct) => service.PreviewAsync(ct));
-        usedesk.MapPost("/import", (UsedeskImportRequest request, UsedeskImportService service, CancellationToken ct) =>
-            service.ImportAsync(request, ct));
+        usedesk.MapPost("/import", (UsedeskImportRequest request, ClaimsPrincipal user, UsedeskImportService service, CancellationToken ct) =>
+            service.ImportAsync(request, ct, Guid.TryParse(user.FindFirstValue(TokenService.SubjectClaim), out var id) ? id : null));
         return settings;
     }
 }

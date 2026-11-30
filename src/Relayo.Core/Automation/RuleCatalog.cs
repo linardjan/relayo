@@ -11,6 +11,7 @@ public enum RuleValueKind
     Status,
     User,
     Boolean,
+    Group,
 }
 
 public sealed record RuleTriggerType(string Type, bool HasMinutes);
@@ -49,8 +50,9 @@ public static class RuleCatalog
         new("site", Equality, RuleValueKind.Site),
         new("status", Equality, RuleValueKind.Status),
         new("assignee", Equality, RuleValueKind.User),
+        new("group", Equality, RuleValueKind.Group),
         new("client_verified", ["eq"], RuleValueKind.Boolean),
-        new("message_text", ["contains", "not_contains", "eq", "regex"], RuleValueKind.Text),
+        new("message_text", ["contains", "not_contains", "eq", "neq", "regex"], RuleValueKind.Text),
         new("client_locale", Equality, RuleValueKind.Text),
     ];
 
@@ -61,5 +63,8 @@ public static class RuleCatalog
         new("assign", RuleValueKind.User),
         new("unassign", RuleValueKind.None),
         new("close_ticket", RuleValueKind.None),
+        // Внутренняя заметка в тикете: видят только сотрудники.
+        new("add_note", RuleValueKind.Text),
+        new("set_vip", RuleValueKind.Boolean),
     ];
 }

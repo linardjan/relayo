@@ -67,7 +67,7 @@ export const rulesApi = {
 }
 
 // Справочник событий, условий и действий. Совпадает с RuleCatalog на сервере.
-export type ValueKind = 'None' | 'Text' | 'ChannelType' | 'Channel' | 'Site' | 'Status' | 'User' | 'Boolean'
+export type ValueKind = 'None' | 'Text' | 'ChannelType' | 'Channel' | 'Site' | 'Status' | 'User' | 'Boolean' | 'Group'
 
 export const triggerTypes: { type: string; hasMinutes: boolean }[] = [
   { type: 'client_message', hasMinutes: false },
@@ -89,8 +89,9 @@ export const conditionFields: { field: string; operators: string[]; value: Value
   { field: 'site', operators: equality, value: 'Site' },
   { field: 'status', operators: equality, value: 'Status' },
   { field: 'assignee', operators: equality, value: 'User' },
+  { field: 'group', operators: equality, value: 'Group' },
   { field: 'client_verified', operators: ['eq'], value: 'Boolean' },
-  { field: 'message_text', operators: ['contains', 'not_contains', 'eq', 'regex'], value: 'Text' },
+  { field: 'message_text', operators: ['contains', 'not_contains', 'eq', 'neq', 'regex'], value: 'Text' },
   { field: 'client_locale', operators: equality, value: 'Text' },
 ]
 
@@ -100,4 +101,6 @@ export const actionTypes: { type: string; value: ValueKind }[] = [
   { type: 'assign', value: 'User' },
   { type: 'unassign', value: 'None' },
   { type: 'close_ticket', value: 'None' },
+  { type: 'add_note', value: 'Text' },
+  { type: 'set_vip', value: 'Boolean' },
 ]

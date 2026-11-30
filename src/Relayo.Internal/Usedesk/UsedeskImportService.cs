@@ -1,6 +1,7 @@
 using Microsoft.EntityFrameworkCore;
 using MySqlConnector;
 using Relayo.Core;
+using Relayo.Core.Automation;
 using Relayo.Core.Channels;
 using Relayo.Core.Data;
 using Relayo.Core.Security;
@@ -26,6 +27,7 @@ public enum UsedeskImportKind
     WhatsApp,
     Widgets,
     Groups,
+    Rules,
 }
 
 /// <summary>
@@ -42,7 +44,8 @@ public sealed record UsedeskPreview(
     IReadOnlyList<UsedeskPreviewRow> WhatsApp,
     IReadOnlyList<UsedeskPreviewRow> Widgets,
     IReadOnlyList<string> Warnings,
-    IReadOnlyList<UsedeskPreviewRow> Groups);
+    IReadOnlyList<UsedeskPreviewRow> Groups,
+    IReadOnlyList<UsedeskPreviewRow> Rules);
 
 /// <param name="SiteId">Сайт для каналов и виджетов (клиенты, которые туда пишут, относятся к нему). Для групп и пользователей не нужен.</param>
 public sealed record UsedeskImportRequest(UsedeskImportKind Kind, IReadOnlyList<int> Ids, Guid? SiteId,
@@ -55,8 +58,8 @@ public sealed record UsedeskImportResult(int Imported, IReadOnlyList<UsedeskImpo
 
 /// <summary>
 /// Временный импорт настроек из Usedesk (docs/usedesk-migration.md): группы, пользователи, почтовые каналы, Telegram-боты,
-/// номера WhatsApp и виджеты. Создаёт их тем же кодом, что админка; повторный импорт ничего не дублирует
-/// (usedesk_id у пользователей, usedesk_channel_id у каналов).
+/// номера WhatsApp, виджеты и правила. Создаёт их тем же кодом, что админка; повторный импорт ничего не дублирует
+/// (usedesk_id у пользователей, групп и правил, usedesk_channel_id у каналов).
 /// </summary>
 public sealed class UsedeskImportService(
     RelayoDbContext db,
@@ -66,6 +69,7 @@ public sealed class UsedeskImportService(
     WhatsAppChannelService whatsApp,
     SiteSettingsService sites,
     TelegramBotSettingsService telegram,
+    RuleService rules,
     TimeProvider time,
     ILogger<UsedeskImportService> logger)
 {
@@ -122,6 +126,8 @@ public sealed class UsedeskImportService(
         var warnings = new List<string>();
         if (!data.GuidTableFound)
             warnings.Add("Table users_guid_migration was not found: users are matched with AD only by email");
+        if (data.Rules is null)
+            warnings.Add("Rule tables (triggers, trigger_targets, trigger_conditions, trigger_actions) were not found: rules are not imported");
 
         var users = await db.Users.AsNoTracking().Where(u => u.UsedeskId != null).ToDictionaryAsync(u => u.UsedeskId!.Value, u => u.Id, ct);
         var emails = await Linked(db.EmailChannels.Select(c => new { c.UsedeskChannelId, c.Id }).ToListAsync(ct), x => x.UsedeskChannelId, x => x.Id);
@@ -244,14 +250,31 @@ public sealed class UsedeskImportService(
                 w.ChannelId is { } c ? Get(widgets, c) : null, w.ChannelId is null ? "The widget has no Usedesk channel" : null, notes);
         }).ToList();
 
-        return new UsedeskPreview(userRows, emailRows, telegramRows, whatsAppRows, widgetRows, warnings, groupRows);
+        // Правила — по уже перенесённому: сотрудники, группы и каналы, на которые они ссылаются, должны быть в Relayo.
+        var lookups = RuleLookups(users, linkedGroups, emails, bots, numbers, widgets);
+        var importedRules = await db.Rules.AsNoTracking().Where(r => r.UsedeskId != null)
+            .ToDictionaryAsync(r => r.UsedeskId!.Value, r => r.Id, ct);
+        var ruleRows = (data.Rules ?? []).Select(t =>
+        {
+            var mapping = UsedeskRuleMapping.Rule(t, lookups);
+            var details = string.Join(" · ", new[]
+            {
+                Count(t.Targets.Count, "event"), Count(t.Conditions.Count, "condition"), Count(t.Actions.Count, "action"),
+                t.Enabled ? "enabled in Usedesk" : "disabled in Usedesk", t.Manual ? "manual" : null,
+            }.Where(x => x is not null));
+            return new UsedeskPreviewRow(t.Id, mapping.Input.Name, details, false, Get(importedRules, t.Id), null,
+                [.. mapping.Notes, .. mapping.Missing.Select(m => "Not imported — " + m)]);
+        }).ToList();
+
+        return new UsedeskPreview(userRows, emailRows, telegramRows, whatsAppRows, widgetRows, warnings, groupRows, ruleRows);
     }
 
-    public async Task<UsedeskImportResult> ImportAsync(UsedeskImportRequest request, CancellationToken ct)
+    /// <param name="userId">Кто переносит: он записывается в историю перенесённых правил.</param>
+    public async Task<UsedeskImportResult> ImportAsync(UsedeskImportRequest request, CancellationToken ct, Guid? userId = null)
     {
         if (request.Ids is not { Count: > 0 })
             throw new DomainException(ErrorCodes.InvalidInput, "Select what to import");
-        if (request.Kind is not (UsedeskImportKind.Users or UsedeskImportKind.Groups) && request.SiteId is null)
+        if (request.Kind is not (UsedeskImportKind.Users or UsedeskImportKind.Groups or UsedeskImportKind.Rules) && request.SiteId is null)
             throw new DomainException(ErrorCodes.InvalidInput, "Choose the site for the imported channels");
         var data = await ReadAsync(ct);
         var ids = request.Ids.ToHashSet();
@@ -358,6 +381,16 @@ public sealed class UsedeskImportService(
                     });
                 }
                 break;
+            case UsedeskImportKind.Rules:
+            {
+                if (data.Rules is null)
+                    throw new DomainException(ErrorCodes.InvalidInput, "Rule tables were not found in the Usedesk database");
+                var lookups = await RuleLookupsAsync(ct);
+                // В порядке применения Usedesk: каждое следующее встаёт в конец списка правил Relayo.
+                foreach (var t in data.Rules.Where(t => ids.Contains(t.Id)))
+                    await Run(t.Id, t.Name, () => rules.ImportAsync(UsedeskRuleMapping.Rule(t, lookups).Input, t.Id, userId, ct));
+                break;
+            }
             default:
                 throw new DomainException(ErrorCodes.InvalidInput, "Unknown import section");
         }
@@ -460,6 +493,31 @@ public sealed class UsedeskImportService(
         db.ChangeTracker.Clear();
         return changed;
     }
+
+    /// <summary>Что из перенесённого нужно правилам: сотрудники, группы, каналы.</summary>
+    private async Task<UsedeskRuleLookups> RuleLookupsAsync(CancellationToken ct)
+    {
+        var users = await db.Users.AsNoTracking().Where(u => u.UsedeskId != null).ToDictionaryAsync(u => u.UsedeskId!.Value, u => u.Id, ct);
+        var groups = await db.AgentGroups.AsNoTracking().Where(g => g.UsedeskId != null).ToDictionaryAsync(g => g.UsedeskId!.Value, g => g.Id, ct);
+        var emails = await Linked(db.EmailChannels.Select(c => new { c.UsedeskChannelId, c.Id }).ToListAsync(ct), x => x.UsedeskChannelId, x => x.Id);
+        var bots = await Linked(db.TelegramBots.Select(c => new { c.UsedeskChannelId, c.Id }).ToListAsync(ct), x => x.UsedeskChannelId, x => x.Id);
+        var numbers = await Linked(db.WhatsAppChannels.Select(c => new { c.UsedeskChannelId, c.Id }).ToListAsync(ct), x => x.UsedeskChannelId, x => x.Id);
+        var widgets = await Linked(db.Widgets.Select(c => new { c.UsedeskChannelId, c.Id }).ToListAsync(ct), x => x.UsedeskChannelId, x => x.Id);
+        return RuleLookups(users, groups, emails, bots, numbers, widgets);
+    }
+
+    /// <summary>Канал Usedesk → ключ канала в условиях правил (как его задаёт админка: widget:id, telegram:id, whatsapp:id).</summary>
+    private static UsedeskRuleLookups RuleLookups(Dictionary<int, Guid> users, Dictionary<int, Guid> groups,
+        Dictionary<int, Guid> emails, Dictionary<int, Guid> bots, Dictionary<int, Guid> numbers, Dictionary<int, Guid> widgets)
+    {
+        var channels = new Dictionary<int, string>();
+        foreach (var (prefix, map) in new[] { ("widget", widgets), ("telegram", bots), ("whatsapp", numbers) })
+            foreach (var (usedeskId, id) in map)
+                channels.TryAdd(usedeskId, $"{prefix}:{id}");
+        return new UsedeskRuleLookups(users, groups, channels, emails.Keys.ToHashSet());
+    }
+
+    private static string Count(int n, string what) => n == 1 ? $"1 {what}" : $"{n} {what}s";
 
     private static async Task EnsureNewAsync(Task<bool> exists)
     {

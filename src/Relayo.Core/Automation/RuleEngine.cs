@@ -9,11 +9,14 @@ namespace Relayo.Core.Automation;
 /// <summary>Событие для правил. Kind: client_message, operator_replied, ticket_assigned, ticket_closed, status_changed.</summary>
 public sealed record RuleEventInput(Guid TicketId, string Kind, Guid? MessageId = null, bool TicketCreated = false);
 
-/// <summary>Автоответ правила: его нужно показать операторам, доставить в виджет и, если нужно, в мессенджер.</summary>
+/// <summary>
+/// Сообщение правила: его нужно показать операторам, а автоответ — ещё и доставить в виджет и, если нужно, в мессенджер.
+/// У внутренней заметки <paramref name="Widget"/> и <paramref name="Recipients"/> пустые: клиент её не видит.
+/// </summary>
 public sealed record AutomatedMessage(
-    MessageView Widget,
+    MessageView? Widget,
     OperatorMessageView Operator,
-    WidgetRecipients Recipients,
+    WidgetRecipients? Recipients,
     TelegramDelivery? Telegram,
     WhatsAppDelivery? WhatsApp = null);
 
@@ -188,6 +191,29 @@ public sealed class RuleEngine(
                     }
                     break;
 
+                case "add_note":
+                    var note = RuleMatcher.Render(action.Value ?? string.Empty, run.Context.ClientName,
+                        run.Context.AssigneeAlias, ticket.Number);
+                    if (note.Length == 0)
+                    {
+                        skipped.Add("add_note: empty text");
+                        break;
+                    }
+                    run.Messages.Add(await AddNoteAsync(ticket, run.Context.ChatId, note, now, ct));
+                    done.Add("add_note");
+                    break;
+
+                case "set_vip":
+                    var vip = action.Value == "true";
+                    var client = await db.Clients.SingleAsync(c => c.Id == ticket.ClientId, ct);
+                    if (client.IsVip != vip)
+                    {
+                        client.SetVip(vip);
+                        run.TicketChanged = true;
+                    }
+                    done.Add(vip ? "set_vip" : "set_vip off");
+                    break;
+
                 default:
                     skipped.Add($"{action.Type}: not supported");
                     break;
@@ -220,12 +246,27 @@ public sealed class RuleEngine(
             route.WhatsApp is { } w ? new WhatsAppDelivery(w.ChannelId, w.ChatJid, null, text) : null);
     }
 
+    /// <summary>Внутренняя заметка правила: в чате, куда писал клиент, без автора-сотрудника, клиенту не видна.</summary>
+    private async Task<AutomatedMessage> AddNoteAsync(Ticket ticket, Guid? chatId, string text, DateTimeOffset now,
+        CancellationToken ct)
+    {
+        var chat = ticket.Chats.FirstOrDefault(c => c.Id == chatId) ?? ticket.Chats.MaxBy(c => c.LastMessageAt)!;
+        var message = Message.AutomationNote(chat, text, now);
+        db.Messages.Add(message);
+        await db.SaveChangesAsync(ct);
+        return new AutomatedMessage(null,
+            new OperatorMessageView(message.Id, chat.Id, message.Author, TicketService.AutoReplyName, message.Text,
+                message.CreatedAt, message.Channel, Automated: true, Visibility: message.Visibility),
+            null, null);
+    }
+
     private async Task<int> AutoRepliesLastHourAsync(Ticket ticket, CancellationToken ct)
     {
         var since = time.GetUtcNow().AddHours(-1);
         var chatIds = ticket.Chats.Select(c => c.Id).ToList();
         return await db.Messages.CountAsync(m => chatIds.Contains(m.ChatId) && m.CreatedAt >= since
-                                                 && m.Author == MessageAuthor.Operator && m.OperatorId == null, ct);
+                                                 && m.Author == MessageAuthor.Operator && m.OperatorId == null
+                                                 && m.Visibility == MessageVisibility.Public, ct);
     }
 
     private async Task<Ticket?> LockTicketAsync(Guid ticketId, CancellationToken ct)
@@ -289,7 +330,7 @@ public sealed class RuleEngine(
 
         return new Context(
             new RuleContext(lastClient?.Channel, channelKey, client.SiteId, ticket.Status, ticket.AssigneeId,
-                client.IsVerified, (eventMessage ?? lastClient)?.Text, client.Locale),
+                client.IsVerified, (eventMessage ?? lastClient)?.Text, client.Locale, ticket.GroupId),
             (eventMessage ?? lastClient)?.ChatId,
             client.DisplayName ?? client.ExternalClientId,
             alias);

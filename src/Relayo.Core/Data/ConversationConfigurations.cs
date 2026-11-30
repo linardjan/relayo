@@ -293,6 +293,7 @@ internal sealed class RuleConfiguration : IEntityTypeConfiguration<Rule>
         b.Property(r => r.Name).HasMaxLength(Rule.NameMaxLength);
         b.Property(r => r.Description).HasMaxLength(Rule.DescriptionMaxLength);
         b.HasIndex(r => r.Position);
+        b.HasIndex(r => r.UsedeskId).IsUnique().HasFilter("usedesk_id IS NOT NULL");
         // События, условия и действия — один документ: читаются и меняются только вместе.
         b.Property(r => r.Definition)
             .HasColumnType("nvarchar(max)")

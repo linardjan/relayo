@@ -538,7 +538,7 @@
   "usedesk": {
     "title": "Import from Usedesk",
     "connection": "Usedesk database",
-    "intro": "Temporary: copies agent groups, agents, mailboxes, Telegram bots, WhatsApp numbers and widgets from the Usedesk database (MySQL). Use a MySQL user with read-only access. The password is stored encrypted; forget the connection after the move.",
+    "intro": "Temporary: copies agent groups, agents, mailboxes, Telegram bots, WhatsApp numbers, widgets and rules from the Usedesk database (MySQL). Use a MySQL user with read-only access. The password is stored encrypted; forget the connection after the move.",
     "host": "MySQL server",
     "database": "Database",
     "username": "MySQL user",
@@ -571,7 +571,7 @@
     "importAllHelp": "Everything not imported yet and without problems. Already imported records are not touched.",
     "importEverything": "Import everything",
     "importEverythingConfirm": "Import everything from Usedesk?",
-    "importEverythingHelp": "In order: groups, agents, email, Telegram, WhatsApp, widgets — {{summary}}. Channels and widgets go to the site selected below; widgets get the identification mode selected below.",
+    "importEverythingHelp": "In order: groups, agents, email, Telegram, WhatsApp, widgets, rules — {{summary}}. Channels and widgets go to the site selected below; widgets get the identification mode selected below.",
     "importEverythingNothing": "Everything is already imported",
     "importEverythingProgress": "Importing {{kind}}…",
     "importEverythingDone": "Import finished",
@@ -587,7 +587,8 @@
       "Email": "Email",
       "Telegram": "Telegram",
       "WhatsApp": "WhatsApp",
-      "Widgets": "Widgets"
+      "Widgets": "Widgets",
+      "Rules": "Rules"
     },
     "hints": {
       "Groups": "Agent groups (departments). Import them before agents: agents get their groups (user_group_id and default_group) when imported. Agents imported earlier get them now. Groups are only added: groups set in Relayo stay. Deleted and demo groups are not imported; a group with the same name already in Relayo is linked to it.",
@@ -595,7 +596,8 @@
       "Email": "Mailboxes are imported with their IMAP/SMTP passwords (stored encrypted). Receiving and sending emails is coming soon.",
       "Telegram": "Bots are imported disabled and their webhook is not touched: they keep working in Usedesk. On the switch day enable each bot on its page — Telegram then delivers its messages to Relayo instead of Usedesk.",
       "WhatsApp": "Pact sessions cannot be moved. Each number is created as a QR connection: scan the code on the channel page on the switch day, then unlink the Pact device on the phone.",
-      "Widgets": "Widgets are created unpublished. Import Telegram bots first: a widget gets its Telegram item if the bot from its link is already in Relayo. Check the widget and publish it on its page."
+      "Widgets": "Widgets are created unpublished. Import Telegram bots first: a widget gets its Telegram item if the bot from its link is already in Relayo. Check the widget and publish it on its page.",
+      "Rules": "Rules are added after the rules already in Relayo, in the Usedesk order. Import agents, groups and channels first: conditions and actions refer to them. A rule that is enabled in Usedesk and fully matches Relayo is imported enabled and starts working at once. A rule with parts Relayo does not have yet (tags, custom fields, distribution, SLA…) is imported disabled: what was not imported is listed in its description. Re-importing does not touch rules already imported."
     }
   },
   "channels": {
@@ -697,6 +699,7 @@
     "valuePlaceholder": "Value",
     "messagePlaceholder": "Message to the client",
     "messageHelp": "This message is sent when the conditions are met. Variables: {client.name}, {operator.alias}, {ticket.number}.",
+    "noteHelp": "Only agents see this note in the ticket. Variables: {client.name}, {operator.alias}, {ticket.number}.",
     "history": "Change history",
     "noHistory": "No changes yet",
     "delete": "Delete",
@@ -724,7 +727,8 @@
       "assignee": "Assignee",
       "client_verified": "clientId verified",
       "message_text": "Message text",
-      "client_locale": "Client locale"
+      "client_locale": "Client locale",
+      "group": "Ticket group"
     },
     "operators": {
       "eq": "Equals",
@@ -738,7 +742,9 @@
       "set_status": "Change status",
       "assign": "Assign to agent",
       "unassign": "Return to queue",
-      "close_ticket": "Close ticket"
+      "close_ticket": "Close ticket",
+      "add_note": "Add an internal note",
+      "set_vip": "Mark client as VIP"
     },
     "downloadLog": "Execution log, last 7 days (CSV)"
   },

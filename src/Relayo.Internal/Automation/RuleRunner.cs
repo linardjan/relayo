@@ -68,7 +68,9 @@ public sealed class RuleRunner(IServiceScopeFactory scopes)
                 await telegram.SendTextAsync(delivery.BotId, delivery.ChatId, delivery.Text);
             if (message.WhatsApp is { } waDelivery)
                 await whatsApp.SendTextAsync(waDelivery.ChannelId, waDelivery.ChatJid, waDelivery.Text);
-            await widgets.PublishAsync(message.Widget, message.Recipients);
+            // У внутренней заметки нет адресатов в виджете.
+            if (message is { Widget: { } view, Recipients: { } recipients })
+                await widgets.PublishAsync(view, recipients);
             await operators.MessageCreatedAsync(result.TicketId, message.Operator);
         }
         await operators.TicketChangedAsync(await services.GetRequiredService<TicketService>().GetSummaryAsync(result.TicketId, ct));

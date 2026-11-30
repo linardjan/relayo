@@ -1,5 +1,5 @@
 // Импорт из Usedesk: подключение к тестовой MySQL (docker compose --profile usedesk up -d usedesk-mysql),
-// предпросмотр, перенос сотрудников, почты, Telegram, WhatsApp и виджетов. В конце удаляет созданное и подключение.
+// предпросмотр, перенос групп, сотрудников, почты, Telegram, WhatsApp, виджетов и правил. В конце удаляет созданное и подключение.
 const fs = require('fs')
 const path = require('path')
 const { execFileSync } = require('child_process')
@@ -13,7 +13,9 @@ const db = (sql) => execFileSync('node', [path.join(__dirname, 'db.cjs'), sql], 
 ;(async () => {
   const login = await (await fetch(`${ADMIN}/api/auth/login`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ login: 'admin', password: env.BOOTSTRAP_ADMIN_PASSWORD }) })).json()
   const auth = { authorization: `Bearer ${login.accessToken}`, 'content-type': 'application/json' }
-  const call = async (method, p, body) => { const r = await fetch(`${ADMIN}/api/settings${p}`, { method, headers: auth, body: body ? JSON.stringify(body) : undefined }); return { status: r.status, body: await r.json().catch(() => null) } }
+  const request = async (base, method, p, body) => { const r = await fetch(`${ADMIN}/api${base}${p}`, { method, headers: auth, body: body ? JSON.stringify(body) : undefined }); return { status: r.status, body: await r.json().catch(() => null) } }
+  const call = (method, p, body) => request('/settings', method, p, body)
+  const rulesApi = (method, p, body) => request('/automation/rules', method, p, body)
   const connection = { host: 'localhost', port: Number(env.TEST_USEDESK_MYSQL_PORT), database: 'usedesk', username: 'root', companyId: 7 }
   const siteId = (await call('GET', '/sites')).body[0].id
   const preview = async () => (await call('GET', '/usedesk/preview')).body
@@ -22,6 +24,7 @@ const db = (sql) => execFileSync('node', [path.join(__dirname, 'db.cjs'), sql], 
   const cleanup = async () => {
     const p = await preview()
     if (!p?.users) return
+    for (const row of (p.rules ?? []).filter((r) => r.importedId)) await rulesApi('DELETE', `/${row.importedId}`)
     for (const key of ['widgets', 'email', 'telegram', 'whatsApp', 'users', 'groups'])
       for (const row of p[key].filter((r) => r.importedId)) await call('DELETE', `${links[key]}/${row.importedId}`)
     // Пользователей AD API не удаляет (их убирает синхронизация) — тестовых убираем из БД. Id — из tools/usedesk-mock.
@@ -116,11 +119,46 @@ const db = (sql) => execFileSync('node', [path.join(__dirname, 'db.cjs'), sql], 
       && widget.options.items.map((i) => i.type).join() === 'Chat,Link', JSON.stringify(widget && { ...widget, options: { items: widget.options.items, tooltipText: widget.options.tooltipText } }))
     check('preview shows what is imported', p.users.filter((u) => u.importedId).length === 3 && p.email.find((c) => c.id === 10)?.importedId
       && p.whatsApp[0].importedId && p.widgets[0].importedId && !p.telegram[0].importedId)
+
+    // Правила — последними: ссылаются на сотрудников, группы и каналы
+    const rule = (id) => p.rules.find((r) => r.id === id)
+    check('preview: rules of our company in the Usedesk order, deleted hidden', p.rules.map((r) => r.id).join() === '302,303,301,304', p.rules.map((r) => r.id).join())
+    check('preview: unsupported parts are listed', rule(302).notes.some((n) => /^Not imported — Condition “ticket_field__55.*custom fields/.test(n))
+      && rule(302).notes.some((n) => /Action “add_tags.*tags/.test(n)) && rule(302).notes[0].startsWith('Imported disabled'), rule(302).notes.join(' | '))
+    check('preview: complete rule has no missing parts', !rule(301).notes.some((n) => n.startsWith('Not imported')) && !rule(303).notes.some((n) => n.startsWith('Not imported')),
+      [...rule(301).notes, ...rule(303).notes].join(' | '))
+    const before = (await rulesApi('GET', '/')).body.length
+    const imported = await call('POST', '/usedesk/import', { kind: 'Rules', ids: [301, 302, 303, 304] })
+    check('rules imported without a site', imported.body?.imported === 4 && imported.body.skipped.length === 0, JSON.stringify(imported.body))
+    p = await preview()
+    const list = (await rulesApi('GET', '/')).body
+    const byUsedesk = Object.fromEntries([301, 302, 303, 304].map((id) => [id, list.find((r) => r.id === rule(id).importedId)]))
+    check('rules appended in the Usedesk order', list.slice(before).map((r) => r.id).join() === [302, 303, 301, 304].map((id) => rule(id).importedId).join(),
+      list.map((r) => r.name).join(' | '))
+    check('enabled only when complete and enabled in Usedesk', byUsedesk[301].isEnabled && !byUsedesk[302].isEnabled && byUsedesk[303].isEnabled && !byUsedesk[304].isEnabled,
+      JSON.stringify(Object.values(byUsedesk).map((r) => [r.name, r.isEnabled])))
+    const r301 = (await rulesApi('GET', `/${rule(301).importedId}`)).body
+    check('rule 301: channel, any text, reply and status', r301.useWordForms && r301.description === 'Отвечает в чате сайта'
+      && JSON.stringify(r301.definition) === JSON.stringify({
+        whenAll: [{ type: 'client_message', minutes: null }], whenAny: [],
+        whatAll: [{ field: 'channel', operator: 'eq', value: `widget:${widget.id}` }],
+        whatAny: [{ field: 'message_text', operator: 'contains', value: 'оплата' }, { field: 'message_text', operator: 'contains', value: 'платёж' }],
+        actions: [{ type: 'send_message', value: 'Здравствуйте!\nПроверим оплату и ответим.' }, { type: 'set_status', value: 'InProgress' }],
+      })
+      && r301.revisions[0]?.summary === 'Imported from Usedesk (rule #301)', JSON.stringify({ d: r301.definition, rev: r301.revisions }))
+    const r303 = (await rulesApi('GET', `/${rule(303).importedId}`)).body
+    check('rule 303: timer, group, assign and note', JSON.stringify(r303.definition.whenAll) === JSON.stringify([{ type: 'no_operator_reply', minutes: 15 }])
+      && r303.definition.whatAll[0]?.value === support && r303.definition.actions.map((a) => a.type).join() === 'assign,add_note'
+      && r303.definition.actions[0].value === anna2.id, JSON.stringify(r303.definition))
+    const r302 = (await rulesApi('GET', `/${rule(302).importedId}`)).body
+    check('rule 302: what was not imported is in the description', /Not imported from Usedesk:\n- Condition “ticket_field__55/.test(r302.description ?? ''), r302.description)
+    const rulesAgain = await call('POST', '/usedesk/import', { kind: 'Rules', ids: [301] })
+    check('second rule import does not duplicate', rulesAgain.body?.imported === 0 && /Already imported/.test(rulesAgain.body.skipped[0]?.reason ?? ''), JSON.stringify(rulesAgain.body))
   } finally {
     await cleanup()
     const forget = await call('DELETE', '/usedesk/connection')
     check('connection forgotten', forget.status === 204 && db('SELECT COUNT(*) FROM usedesk_connection') === '0')
-    const left = db('SELECT (SELECT COUNT(*) FROM users WHERE usedesk_id IS NOT NULL) + (SELECT COUNT(*) FROM agent_groups WHERE usedesk_id IS NOT NULL) + (SELECT COUNT(*) FROM widgets WHERE usedesk_channel_id IS NOT NULL) + (SELECT COUNT(*) FROM email_channels WHERE usedesk_channel_id IS NOT NULL) + (SELECT COUNT(*) FROM whatsapp_channels WHERE usedesk_channel_id IS NOT NULL)')
+    const left = db('SELECT (SELECT COUNT(*) FROM rules WHERE usedesk_id IS NOT NULL) + (SELECT COUNT(*) FROM users WHERE usedesk_id IS NOT NULL) + (SELECT COUNT(*) FROM agent_groups WHERE usedesk_id IS NOT NULL) + (SELECT COUNT(*) FROM widgets WHERE usedesk_channel_id IS NOT NULL) + (SELECT COUNT(*) FROM email_channels WHERE usedesk_channel_id IS NOT NULL) + (SELECT COUNT(*) FROM whatsapp_channels WHERE usedesk_channel_id IS NOT NULL)')
     check('imported data cleaned up', left === '0', left)
   }
   console.log(failed ? `${failed} FAILED` : 'ALL PASSED')

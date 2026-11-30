@@ -13,7 +13,8 @@ public sealed record RuleContext(
     Guid? AssigneeId,
     bool ClientVerified,
     string? MessageText,
-    string? ClientLocale);
+    string? ClientLocale,
+    Guid? GroupId = null);
 
 /// <summary>Проверка условий правила. Без БД и побочных эффектов, поэтому легко тестируется.</summary>
 public static partial class RuleMatcher
@@ -40,6 +41,7 @@ public static partial class RuleMatcher
             "site" => Compare(Equal(ctx.SiteId.ToString())),
             "status" => Compare(Equal(ctx.Status.ToString())),
             "assignee" => Compare(value == "none" ? ctx.AssigneeId is null : Equal(ctx.AssigneeId?.ToString())),
+            "group" => Compare(value == "none" ? ctx.GroupId is null : Equal(ctx.GroupId?.ToString())),
             "client_verified" => ctx.ClientVerified == (value == "true"),
             "client_locale" => Compare(ctx.ClientLocale is not null
                                        && (Equal(ctx.ClientLocale) || ctx.ClientLocale.StartsWith(value + "-", StringComparison.OrdinalIgnoreCase))),
@@ -71,6 +73,8 @@ public static partial class RuleMatcher
                 var textWords = Words(text).ToList();
                 var patternWords = Words(pattern).ToList();
                 return textWords.Count == patternWords.Count && textWords.Zip(patternWords).All(p => SameWord(p.First, p.Second));
+            case "neq":
+                return !MatchesText("eq", pattern, text, useWordForms, ignoreHtml: false);
             case "contains":
                 return Contains(text, pattern, useWordForms);
             case "not_contains":

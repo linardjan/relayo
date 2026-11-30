@@ -72,7 +72,32 @@ public sealed record UsedeskWidget(
 public sealed record UsedeskMessenger(int? ChannelId, string? ActiveJson, string? FacebookUrl, string? VkUrl, string? ViberUrl,
     string? TgUrl, string? OkUrl, string? InstaUrl);
 
+/// <summary>Правило Usedesk (triggers) вместе с событиями, условиями и действиями (docs/usedesk-migration.md, 2.12).</summary>
+public sealed record UsedeskTrigger(
+    int Id,
+    string Name,
+    string? Description,
+    bool Enabled,
+    bool Manual,
+    int Position,
+    bool UseWordForms,
+    bool IgnoreHtml,
+    bool TimeBased,
+    IReadOnlyList<UsedeskTriggerTarget> Targets,
+    IReadOnlyList<UsedeskTriggerCondition> Conditions,
+    IReadOnlyList<UsedeskTriggerAction> Actions);
+
+/// <summary>Событие правила (trigger_targets): что произошло и «было» → «стало».</summary>
+public sealed record UsedeskTriggerTarget(string Boolean, string Target, string? Condition, string? Value, string? NewValue);
+
+/// <summary>Условие правила (trigger_conditions).</summary>
+public sealed record UsedeskTriggerCondition(string Boolean, string Target, string? TargetSubtype, string? Condition, string? Value);
+
+/// <summary>Действие правила (trigger_actions); порядок — по id.</summary>
+public sealed record UsedeskTriggerAction(int Id, string Action, string? Value, string? PostBody);
+
 /// <summary>Всё, что импорт настроек читает из Usedesk: записей немного, читаются разом.</summary>
+/// <param name="Rules">null — таблиц правил в базе нет.</param>
 public sealed record UsedeskSnapshot(
     IReadOnlyList<UsedeskUser> Users,
     IReadOnlyList<UsedeskChannel> Channels,
@@ -81,7 +106,8 @@ public sealed record UsedeskSnapshot(
     IReadOnlyList<UsedeskWidget> Widgets,
     IReadOnlyList<UsedeskMessenger> Messengers,
     bool GuidTableFound,
-    IReadOnlyList<UsedeskGroup> Groups);
+    IReadOnlyList<UsedeskGroup> Groups,
+    IReadOnlyList<UsedeskTrigger>? Rules = null);
 
 public sealed record UsedeskLogin(string Host, int Port, string Database, string Username, string Password, int CompanyId);
 
@@ -201,7 +227,57 @@ public sealed class UsedeskSource
             """, company, r => new UsedeskMessenger(IntOrNull(r, "channel_id"), Str(r, "active_json"), Str(r, "facebook_url"),
             Str(r, "vk_url"), Str(r, "viber_url"), Str(r, "tg_url"), Str(r, "ok_url"), Str(r, "insta_url")), ct);
 
-        return new UsedeskSnapshot(users, channels, telegram, pact, widgets, messengers, guidTableFound, groups);
+        var rules = await ReadRulesAsync(db, company, ct);
+
+        return new UsedeskSnapshot(users, channels, telegram, pact, widgets, messengers, guidTableFound, groups, rules);
+    }
+
+    /// <summary>
+    /// Правила нашей компании, кроме удалённых, в порядке применения: position, затем id (у Usedesk бывают одинаковые).
+    /// null — таблиц правил в базе нет.
+    /// </summary>
+    private static async Task<List<UsedeskTrigger>?> ReadRulesAsync(MySqlConnection db, int company, CancellationToken ct)
+    {
+        try
+        {
+            var triggers = await ListAsync(db, """
+                SELECT id, name, description, enabled, manual_starting, position, use_word_forms, ignore_html, is_time_based
+                FROM triggers WHERE company_id = @company AND deleted = 0 ORDER BY position, id
+                """, company, r => (Id: Int(r, "id"), Name: Str(r, "name") ?? "", Description: Str(r, "description"),
+                Enabled: Bool(r, "enabled"), Manual: Bool(r, "manual_starting"), Position: Int(r, "position"),
+                WordForms: Bool(r, "use_word_forms"), IgnoreHtml: Bool(r, "ignore_html"), TimeBased: Bool(r, "is_time_based")), ct);
+
+            // `condition` — зарезервированное слово MySQL: в обратных кавычках.
+            var targets = (await ListAsync(db, """
+                SELECT e.trigger_id, e.`boolean`, e.target, e.`condition`, e.value, e.new_value
+                FROM trigger_targets e JOIN triggers t ON t.id = e.trigger_id
+                WHERE t.company_id = @company AND t.deleted = 0 ORDER BY e.id
+                """, company, r => (Rule: Int(r, "trigger_id"), Item: new UsedeskTriggerTarget(Str(r, "boolean") ?? "and",
+                Str(r, "target") ?? "", Str(r, "condition"), Str(r, "value"), Str(r, "new_value"))), ct))
+                .ToLookup(x => x.Rule, x => x.Item);
+            var conditions = (await ListAsync(db, """
+                SELECT c.trigger_id, c.`boolean`, c.target, c.target_subtype, c.`condition`, c.value
+                FROM trigger_conditions c JOIN triggers t ON t.id = c.trigger_id
+                WHERE t.company_id = @company AND t.deleted = 0 ORDER BY c.id
+                """, company, r => (Rule: Int(r, "trigger_id"), Item: new UsedeskTriggerCondition(Str(r, "boolean") ?? "and",
+                Str(r, "target") ?? "", Str(r, "target_subtype"), Str(r, "condition"), Str(r, "value"))), ct))
+                .ToLookup(x => x.Rule, x => x.Item);
+            var actions = (await ListAsync(db, """
+                SELECT a.id, a.trigger_id, a.action, a.value, a.post_body
+                FROM trigger_actions a JOIN triggers t ON t.id = a.trigger_id
+                WHERE t.company_id = @company AND t.deleted = 0 ORDER BY a.id
+                """, company, r => (Rule: Int(r, "trigger_id"), Item: new UsedeskTriggerAction(Int(r, "id"), Str(r, "action") ?? "",
+                Str(r, "value"), Str(r, "post_body"))), ct))
+                .ToLookup(x => x.Rule, x => x.Item);
+
+            return triggers.Select(t => new UsedeskTrigger(t.Id, t.Name, t.Description, t.Enabled, t.Manual, t.Position,
+                t.WordForms, t.IgnoreHtml, t.TimeBased, targets[t.Id].ToList(), conditions[t.Id].ToList(),
+                actions[t.Id].ToList())).ToList();
+        }
+        catch (MySqlException ex) when (ex.Number == TableNotFound)
+        {
+            return null;
+        }
     }
 
     /// <summary>
