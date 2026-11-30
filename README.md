@@ -63,6 +63,11 @@ cd web/admin && npm install && npm run dev
 cd src/Relayo.WhatsApp && npm install && npm run dev
 ```
 
+Шаги 3–5 одной командой — `node tools/dev.mjs` (на Windows — `dev.cmd`): ставит зависимости админки и собирает виджет,
+если их ещё нет, делает `dotnet build` и запускает Internal, Public и админку в одном окне с префиксами `[internal]`,
+`[public]`, `[admin]`. Ctrl+C останавливает всё; если один процесс упал, остальные тоже останавливаются.
+`--no-build` — без сборки, `--whatsapp` — вместе со шлюзом WhatsApp. Инфраструктура (шаг 2) должна уже работать.
+
 Админка: http://localhost:5173, вход `admin` и пароль из `BOOTSTRAP_ADMIN_PASSWORD`.
 Администратор создаётся при первом запуске, если в БД ещё нет пользователей. Базу `relayo` внутренний сервис
 создаёт сам; все миграции собраны в одну (`Initial`).
