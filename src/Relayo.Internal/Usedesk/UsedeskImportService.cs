@@ -61,6 +61,15 @@ public sealed record UsedeskImportResult(int Imported, IReadOnlyList<UsedeskImpo
 /// номера WhatsApp, виджеты и правила. Создаёт их тем же кодом, что админка; повторный импорт ничего не дублирует
 /// (usedesk_id у пользователей, групп и правил, usedesk_channel_id у каналов).
 /// </summary>
+/// <summary>Текст для логов импорта: без токенов Telegram-ботов (123456:AA…), которые бывают в адресах и ошибках Bot API.</summary>
+internal static partial class UsedeskLog
+{
+    public static string Safe(string text) => BotToken().Replace(text, "***");
+
+    [System.Text.RegularExpressions.GeneratedRegex(@"\d{5,}:[A-Za-z0-9_-]{30,}")]
+    private static partial System.Text.RegularExpressions.Regex BotToken();
+}
+
 public sealed class UsedeskImportService(
     RelayoDbContext db,
     UsedeskSource source,
@@ -73,6 +82,8 @@ public sealed class UsedeskImportService(
     TimeProvider time,
     ILogger<UsedeskImportService> logger)
 {
+    private const string AlreadyImported = "Already imported";
+
     public async Task<UsedeskConnectionView?> GetConnectionAsync(CancellationToken ct) =>
         await db.UsedeskConnections.AsNoTracking().SingleOrDefaultAsync(ct) is { } c ? ToView(c) : null;
 
@@ -291,11 +302,29 @@ public sealed class UsedeskImportService(
                 // сохранение перебирало бы все созданные раньше сущности.
                 db.ChangeTracker.Clear();
             }
-            catch (Exception ex) when (ex is DomainException or DbUpdateException)
+            catch (Exception ex) when (ex is not OperationCanceledException)
             {
                 // Не сохранённое из-за ошибки не должно уйти со следующей записью.
                 db.ChangeTracker.Clear();
-                skipped.Add(new UsedeskImportProblem(id, name, ex is DomainException ? ex.Message : "Could not save: it may already exist"));
+                var reason = ex switch
+                {
+                    DomainException => ex.Message,
+                    DbUpdateException => "Could not save: it may already exist",
+                    _ => $"Unexpected error: {UsedeskLog.Safe(ex.Message)}",
+                };
+                skipped.Add(new UsedeskImportProblem(id, name, reason));
+                // Причина пропуска — в лог: после закрытия страницы её больше нигде не видно.
+                if (ex is DomainException)
+                {
+                    logger.Log(reason == AlreadyImported ? LogLevel.Information : LogLevel.Warning,
+                        "Usedesk import {Kind} #{UsedeskId} “{Name}” skipped: {Reason}", request.Kind, id, name, reason);
+                }
+                else
+                {
+                    // Исключение целиком (текст БД, стек), но без токенов ботов: они бывают в адресах Bot API.
+                    logger.LogError("Usedesk import {Kind} #{UsedeskId} “{Name}” failed: {Reason}\n{Error}",
+                        request.Kind, id, name, reason, UsedeskLog.Safe(ex.ToString()));
+                }
             }
         }
 
@@ -388,7 +417,14 @@ public sealed class UsedeskImportService(
                 var lookups = await RuleLookupsAsync(ct);
                 // В порядке применения Usedesk: каждое следующее встаёт в конец списка правил Relayo.
                 foreach (var t in data.Rules.Where(t => ids.Contains(t.Id)))
-                    await Run(t.Id, t.Name, () => rules.ImportAsync(UsedeskRuleMapping.Rule(t, lookups).Input, t.Id, userId, ct));
+                    await Run(t.Id, t.Name, async () =>
+                    {
+                        var mapping = UsedeskRuleMapping.Rule(t, lookups);
+                        await rules.ImportAsync(mapping.Input, t.Id, userId, ct);
+                        if (!mapping.Complete)
+                            logger.LogWarning("Usedesk import Rules #{UsedeskId} “{Name}” imported disabled, not imported: {Missing}",
+                                t.Id, t.Name, string.Join("; ", mapping.Missing));
+                    });
                 break;
             }
             default:
@@ -522,7 +558,7 @@ public sealed class UsedeskImportService(
     private static async Task EnsureNewAsync(Task<bool> exists)
     {
         if (await exists)
-            throw new DomainException(ErrorCodes.InvalidInput, "Already imported");
+            throw new DomainException(ErrorCodes.InvalidInput, AlreadyImported);
     }
 
     private static bool IsMail(UsedeskChannel c) =>
@@ -542,7 +578,14 @@ public sealed class UsedeskImportService(
         }
         catch (MySqlException ex)
         {
+            logger.LogWarning("Could not read the Usedesk database: {Error}", ex.Message);
             throw new DomainException(ErrorCodes.UsedeskUnavailable, $"Could not read the Usedesk database: {ex.Message}");
+        }
+        catch (DomainException ex) when (ex.Code == ErrorCodes.UsedeskUnavailable)
+        {
+            // Не подключились (сервер недоступен, неверный пароль): предпросмотр и импорт не начались.
+            logger.LogWarning("{Error}", ex.Message);
+            throw;
         }
     }
 

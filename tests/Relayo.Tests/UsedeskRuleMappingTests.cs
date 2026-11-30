@@ -225,4 +225,9 @@ public class UsedeskRuleMappingTests
         Assert.Equal("Line 1\nLine 2\n\nLine 3 & more", UsedeskRuleMapping.HtmlToText("<p>Line 1<br>Line 2</p>\n\n\n<div>Line   3 &amp; more</div>"));
         Assert.Equal("", UsedeskRuleMapping.HtmlToText("<p></p>"));
     }
+
+    [Fact]
+    public void Bot_tokens_are_removed_from_import_logs() =>
+        Assert.Equal("GET https://api.telegram.org/bot***/getMe failed for ***",
+            UsedeskLog.Safe("GET https://api.telegram.org/bot123456:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA/getMe failed for 654321:BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB"));
 }

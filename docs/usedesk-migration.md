@@ -935,6 +935,7 @@ Usedesk (сервер, БД, пользователь с правом чтени
 всё по порядку (Groups, Agents, Email, Telegram, WhatsApp, Widgets, Rules), «Import all» — всё в одном разделе: переносится то,
 что ещё не перенесено и без препятствий. Формат `active_json` не задокументирован:
 понимаются массив `{"type", "externalLink"}` и объект «тип → включён»; непонятное — в пометках, остаётся пункт чата.
+Лог (Internal, Seq — `SourceContext = Relayo.Internal.Usedesk.UsedeskImportService`): итог каждого запуска, каждый пропуск с причиной (`Usedesk import {Kind} #{UsedeskId} … skipped: {Reason}`, «Already imported» — Information, остальное — Warning), правила, перенесённые выключенными, с перечнем неперенесённого, неожиданные ошибки — Error со стеком (токены ботов вырезаются), ошибки подключения к MySQL.
 Проверка на стенде — `tools/checks/usedesk-import.cjs` с тестовой MySQL (`docker compose --profile usedesk up -d`,
 схема из DDL Usedesk и фейковые данные — `tools/usedesk-mock`).
 
