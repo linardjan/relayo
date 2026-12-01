@@ -670,8 +670,18 @@ public sealed class UsedeskImportService(
             throw new DomainException(ErrorCodes.InvalidInput, AlreadyImported);
     }
 
-    private static bool IsMail(UsedeskChannel c) =>
-        c.ImapHost is not null || string.Equals(c.Type, "email", StringComparison.OrdinalIgnoreCase);
+    /// <summary>
+    /// Почтовый канал. Usedesk определяет вид канала как sub_type, иначе type, иначе «email»
+    /// (CompanyEmailChannel::platform): у части почтовых каналов type пустой, а не «email».
+    /// </summary>
+    internal static bool IsMail(UsedeskChannel c) =>
+        c.ImapHost is not null
+        || string.Equals(Platform(c), "email", StringComparison.OrdinalIgnoreCase);
+
+    internal static string Platform(UsedeskChannel c) =>
+        !string.IsNullOrWhiteSpace(c.SubType) ? c.SubType.Trim()
+        : !string.IsNullOrWhiteSpace(c.Type) ? c.Type.Trim()
+        : "email";
 
     private static async Task<Dictionary<int, Guid>> Linked<T>(Task<List<T>> rows, Func<T, int?> key, Func<T, Guid> id) =>
         (await rows).Where(r => key(r) is not null).GroupBy(r => key(r)!.Value).ToDictionary(g => g.Key, g => id(g.First()));

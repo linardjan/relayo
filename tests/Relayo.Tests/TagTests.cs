@@ -228,4 +228,15 @@ public class TagTests
         Assert.Contains(pending.Missing, x => x.Contains("import Ticket fields first", StringComparison.Ordinal));
         Assert.Empty(UsedeskRuleMapping.TagNames(Trigger(conditions: [new("and", "tag", null, "text_equals", "Договор:12")]), lookups));
     }
+
+    [Theory]
+    [InlineData(null, null, null, true)]          // почта: type пустой (Gmail, Graph, внутренняя)
+    [InlineData("email", null, null, true)]
+    [InlineData(null, null, "imap.example.test", true)]
+    [InlineData("chat", null, null, false)]       // чат на сайте
+    [InlineData("chat", "telegram", null, false)] // Telegram: type chat, sub_type telegram
+    [InlineData("api", null, null, false)]
+    public void Usedesk_mail_channel_is_detected_like_usedesk_platform(string? type, string? subType, string? imap, bool mail) =>
+        Assert.Equal(mail, UsedeskImportService.IsMail(new UsedeskChannel(1, "c", type, subType, false, "internal", imap, null, null,
+            null, null, null, null, null, null, null, null, null, false, false)));
 }
