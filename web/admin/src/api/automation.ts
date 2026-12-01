@@ -77,7 +77,10 @@ export const rulesApi = {
 // Справочник событий, условий и действий. Совпадает с RuleCatalog на сервере.
 export type ValueKind =
   | 'None' | 'Text' | 'ChannelType' | 'Channel' | 'Site' | 'Status' | 'User' | 'Boolean' | 'Group' | 'TicketField' | 'Agents' | 'Http'
-  | 'Priority' | 'Reminder' | 'Tag'
+  | 'Priority' | 'Reminder' | 'Tag' | 'MessageAuthor' | 'SlaPolicy'
+
+/** Кто написал последнее сообщение, видное клиенту. */
+export const MESSAGE_AUTHORS = ['client', 'operator', 'rule'] as const
 
 /** Событие, условие и действие доп. поля: само поле выбирается в том же списке. */
 export const fieldChanged = 'ticket_field_changed'
@@ -109,8 +112,13 @@ export const triggerTypes: { type: string; hasMinutes: boolean }[] = [
   { type: 'priority_changed', hasMinutes: false },
   { type: 'reminder_fired', hasMinutes: false },
   { type: 'tags_changed', hasMinutes: false },
+  { type: 'note_added', hasMinutes: false },
   { type: 'no_operator_reply', hasMinutes: true },
   { type: 'no_client_reply', hasMinutes: true },
+  { type: 'no_ticket_update', hasMinutes: true },
+  { type: 'ticket_age', hasMinutes: true },
+  { type: 'sla_due_soon', hasMinutes: true },
+  { type: 'sla_breached', hasMinutes: true },
 ]
 
 const equality = ['eq', 'neq']
@@ -124,6 +132,9 @@ export const conditionFields: { field: string; operators: string[]; value: Value
   { field: 'priority', operators: equality, value: 'Priority' },
   { field: 'has_reminder', operators: ['eq'], value: 'Boolean' },
   { field: 'tag', operators: equality, value: 'Tag' },
+  { field: 'tag_name', operators: ['contains', 'not_contains'], value: 'Text' },
+  { field: 'last_message_from', operators: equality, value: 'MessageAuthor' },
+  { field: 'sla_policy', operators: equality, value: 'SlaPolicy' },
   { field: 'client_verified', operators: ['eq'], value: 'Boolean' },
   { field: 'message_text', operators: ['contains', 'not_contains', 'eq', 'neq', 'regex'], value: 'Text' },
   { field: 'client_locale', operators: equality, value: 'Text' },
@@ -149,4 +160,5 @@ export const actionTypes: { type: string; value: ValueKind }[] = [
   { type: 'clear_reminder', value: 'None' },
   { type: 'add_tag', value: 'Tag' },
   { type: 'remove_tag', value: 'Tag' },
+  { type: 'set_sla_policy', value: 'SlaPolicy' },
 ]

@@ -56,7 +56,8 @@ const db = (sql) => execFileSync('node', [path.join(__dirname, 'db.cjs'), sql], 
     check('preview: only our company', p.users.length === 5 && !p.users.some((u) => u.id === 201) && !p.email.some((c) => c.id === 20), `${p.users.length} users`)
     check('preview: support and bot accounts are not importable', p.users.filter((u) => u.problem).map((u) => u.id).join() === '104,105')
     check('preview: internal mailbox has a problem', /not supported/.test(p.email.find((c) => c.id === 15)?.problem ?? ''))
-    check('preview: deleted Pact connection hidden', p.whatsApp.length === 1 && p.whatsApp[0].id === 1)
+    check('preview: deleted Pact connection shown as deleted', p.whatsApp.length === 2 && !p.whatsApp[0].deleted && p.whatsApp[1].deleted
+      && /Deleted in Usedesk/.test(p.whatsApp[1].notes[0]), JSON.stringify(p.whatsApp.map((w) => [w.id, w.deleted, w.notes[0]])))
     check('preview: no token in the response', !JSON.stringify(p).includes('AAAAAAAAAAAAAAAAAAAA') && !JSON.stringify(p).includes('fake-imap-password'))
     check('preview: widget notes', p.widgets[0]?.notes.some((n) => n.includes('VIBER')) && p.widgets[0].notes.some((n) => n.includes('@relayo_fake_bot')), p.widgets[0]?.notes.join(' | '))
 
@@ -77,17 +78,20 @@ const db = (sql) => execFileSync('node', [path.join(__dirname, 'db.cjs'), sql], 
       && p2.users.find((u) => u.id === 101).notes.some((n) => /Поддержка, Продажи \(added when the groups are imported\)/.test(n))
       && p2.users.find((u) => u.id === 103).notes.some((n) => /not imported .*: Старый отдел/.test(n)), p2.users.filter((u) => u.id !== 102).map((u) => u.notes.join(' | ')).join(' || '))
     check('preview: groups of our company only', p2.groups.map((g) => g.id).join() === '1,2,3,4,5', p2.groups.map((g) => g.id).join())
-    check('preview: deleted, demo and same-name groups are not importable',
-      /Deleted/.test(p2.groups[2].problem) && /Demo/.test(p2.groups[3].problem) && /Same name as group #1/.test(p2.groups[4].problem ?? ''),
-      p2.groups.map((g) => g.problem).join(' | '))
+    check('preview: deleted group is imported marked, demo and same-name are not importable',
+      !p2.groups[2].problem && p2.groups[2].deleted && p2.groups[2].name === 'Старый отдел (deleted)' && p2.groups[2].notes.some((n) => /Deleted in Usedesk/.test(n))
+      && /Demo/.test(p2.groups[3].problem) && /Same name as group #1/.test(p2.groups[4].problem ?? ''),
+      p2.groups.map((g) => `${g.name}: ${g.problem}`).join(' | '))
     check('preview: group notes and members', p2.groups[1].details === '2 agents' && p2.groups[1].notes.some((n) => /working hours/.test(n)) && p2.groups[1].notes.some((n) => /personal data/.test(n)),
       `${p2.groups[1].details}: ${p2.groups[1].notes.join(' | ')}`)
     const manual = await call('POST', '/groups', { name: 'Продажи' })
     p2 = await preview()
     check('preview: group with the same name in Relayo will be linked', p2.groups[1].notes.some((n) => /exists in Relayo/.test(n)), p2.groups[1].notes.join(' | '))
     const groups = await call('POST', '/usedesk/import', { kind: 'Groups', ids: [1, 2, 3, 4, 5] })
-    check('groups imported, deleted/demo/same-name skipped', groups.body?.imported === 2 && groups.body.skipped.map((x) => x.id).join() === '3,4,5' && groups.body.groupsAssigned === 2,
+    check('groups imported with the deleted one, demo/same-name skipped', groups.body?.imported === 3 && groups.body.skipped.map((x) => x.id).join() === '4,5' && groups.body.groupsAssigned === 2,
       JSON.stringify(groups.body))
+    const oldGroup = (await call('GET', '/groups')).body.find((g) => g.name === 'Старый отдел (deleted)')
+    check('deleted group is marked and not given to agents', oldGroup?.isDeleted === true && oldGroup.memberCount === 0, JSON.stringify(oldGroup))
     p2 = await preview()
     check('existing group linked, not duplicated', p2.groups[1].importedId === manual.body.id
       && (await call('GET', '/groups')).body.filter((g) => g.name === 'Продажи').length === 1, p2.groups[1].importedId)
@@ -128,12 +132,13 @@ const db = (sql) => execFileSync('node', [path.join(__dirname, 'db.cjs'), sql], 
 
     // Доп. поля — до правил: правила их проверяют и ставят
     const fieldRow = (id) => p.fields.find((f) => f.id === id)
-    check('preview: fields of our company in the card order, deleted hidden', p.fields.map((f) => f.id).join() === '55,56,57,58', p.fields.map((f) => f.id).join())
+    check('preview: fields of our company in the card order, with the deleted one', p.fields.map((f) => f.id).join() === '55,56,57,58,59'
+      && fieldRow(59).deleted && fieldRow(59).name === 'Удалённое поле (deleted)', p.fields.map((f) => `${f.id} ${f.name}`).join())
     check('preview: rules wait for fields', rule0(p, 307).notes.some((n) => /ticket field #55 is not imported yet/.test(n)), rule0(p, 307).notes.join(' | '))
     check('preview: connected list notes', fieldRow(56).notes[0] === 'Shown when “Тематики бота” has a value'
       && !fieldRow(56).notes.some((n) => n.startsWith('Not imported')), fieldRow(56).notes.join(' | '))
-    const fieldsImported = await call('POST', '/usedesk/import', { kind: 'Fields', ids: [55, 56, 57, 58] })
-    check('fields imported without a site', fieldsImported.body?.imported === 4 && fieldsImported.body.skipped.length === 0, JSON.stringify(fieldsImported.body))
+    const fieldsImported = await call('POST', '/usedesk/import', { kind: 'Fields', ids: [55, 56, 57, 58, 59] })
+    check('fields imported without a site', fieldsImported.body?.imported === 5 && fieldsImported.body.skipped.length === 0, JSON.stringify(fieldsImported.body))
     const fields = Object.fromEntries((await call('GET', '/ticket-fields')).body.filter((f) => f.usedeskId).map((f) => [f.usedeskId, f]))
     check('field 55: list without the deleted option, hidden option kept, required', fields[55]?.type === 'List' && fields[55].isRequired
       && fields[55].options.map((o) => `${o.name}${o.isHidden ? ' (hidden)' : ''}`).join() === 'Выбор языка,Оплата,Только для бота (hidden)', JSON.stringify(fields[55]))
@@ -144,6 +149,8 @@ const db = (sql) => execFileSync('node', [path.join(__dirname, 'db.cjs'), sql], 
       && JSON.stringify(fields[56].conditions) === JSON.stringify({ all: [{ field: 'channel', operator: 'eq', value: `widget:${widget.id}`, fieldId: null },
         { field: 'tag', operator: 'eq', value: vipTag, fieldId: null }], any: [] }),
       JSON.stringify(fields[56]))
+    check('deleted field 59: disabled and hidden', fields[59] && !fields[59].isActive && fields[59].isHidden && fields[59].name === 'Удалённое поле (deleted)',
+      JSON.stringify(fields[59]))
     check('fields 57 and 58: read-only text, checkbox for rules only', fields[57]?.type === 'Text' && fields[57].isReadOnly && !fields[55].isReadOnly
       && fields[58]?.type === 'Checkbox' && fields[58].isHidden)
     const fieldsAgain = await call('POST', '/usedesk/import', { kind: 'Fields', ids: [55] })
@@ -153,7 +160,8 @@ const db = (sql) => execFileSync('node', [path.join(__dirname, 'db.cjs'), sql], 
 
     // Правила — последними: ссылаются на сотрудников, группы, каналы и поля
     const rule = (id) => p.rules.find((r) => r.id === id)
-    check('preview: rules of our company in the Usedesk order, deleted hidden', p.rules.map((r) => r.id).join() === '302,303,301,304,307,308,309,310,311,312', p.rules.map((r) => r.id).join())
+    check('preview: rules of our company in the Usedesk order, deleted last', p.rules.map((r) => r.id).join() === '302,303,301,304,307,308,309,310,311,312,305'
+      && rule(305).deleted && rule(305).name === 'Удалённое (deleted)', p.rules.map((r) => r.id).join())
     check('preview: unsupported parts are listed', rule(312).notes.some((n) => /Action “post_query/.test(n)) && rule(312).notes[0].startsWith('Imported disabled')
       && !rule(302).notes.some((n) => n.startsWith('Not imported')), [...rule(302).notes, ...rule(312).notes].join(' | '))
     check('preview: complete rule has no missing parts', !rule(301).notes.some((n) => n.startsWith('Not imported')) && !rule(303).notes.some((n) => n.startsWith('Not imported')),
@@ -168,6 +176,10 @@ const db = (sql) => execFileSync('node', [path.join(__dirname, 'db.cjs'), sql], 
       list.map((r) => r.name).join(' | '))
     check('enabled only when complete and enabled in Usedesk', byUsedesk[301].isEnabled && byUsedesk[302].isEnabled && byUsedesk[303].isEnabled && !byUsedesk[304].isEnabled,
       JSON.stringify(Object.values(byUsedesk).map((r) => [r.name, r.isEnabled])))
+    const deletedRule = await call('POST', '/usedesk/import', { kind: 'Rules', ids: [305] })
+    const r305 = (await rulesApi('GET', '/')).body.find((r) => r.name === 'Удалённое (deleted)')
+    check('deleted rule imported disabled and marked', deletedRule.body?.imported === 1 && r305 && !r305.isEnabled, JSON.stringify(deletedRule.body))
+    p = await preview()
     const r301 = (await rulesApi('GET', `/${rule(301).importedId}`)).body
     check('rule 301: channel, any text, reply and status', r301.useWordForms && r301.description === 'Отвечает в чате сайта'
       && JSON.stringify(r301.definition) === JSON.stringify({

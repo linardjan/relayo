@@ -37,7 +37,8 @@ public sealed record TicketFieldInput(
     IReadOnlyList<Guid>? AgentGroupIds = null);
 
 /// <summary>Вариант из Usedesk: id там и подпись.</summary>
-public sealed record ImportedFieldOption(int UsedeskId, string Name, bool IsHidden);
+/// <summary>Вариант из Usedesk; удалённый (<paramref name="IsDeleted"/>) переносится помеченным — для истории.</summary>
+public sealed record ImportedFieldOption(int UsedeskId, string Name, bool IsHidden, bool IsDeleted = false);
 
 public sealed record TicketFieldChoice(Guid Id, string Name);
 
@@ -135,6 +136,8 @@ public sealed class TicketFieldService(RelayoDbContext db, RuleService rules, Ru
             {
                 var option = new TicketFieldOption(field.Id, o.Name, position++);
                 option.Update(o.Name, option.Position, o.IsHidden);
+                if (o.IsDeleted)
+                    option.MarkDeleted();
                 option.LinkUsedesk(o.UsedeskId);
                 field.Options.Add(option);
             }
@@ -185,8 +188,8 @@ public sealed class TicketFieldService(RelayoDbContext db, RuleService rules, Ru
     /// <summary>Значение поля, заданное сотрудником. Пусто — стереть. Возвращает false, если ничего не поменялось.</summary>
     public async Task<bool> SetValueAsync(Guid ticketId, Guid fieldId, Guid userId, string? value, CancellationToken ct)
     {
-        if (!await db.Tickets.AnyAsync(t => t.Id == ticketId, ct))
-            throw new DomainException(ErrorCodes.TicketNotFound, "Ticket not found");
+        var ticket = await db.Tickets.SingleOrDefaultAsync(t => t.Id == ticketId, ct)
+                     ?? throw new DomainException(ErrorCodes.TicketNotFound, "Ticket not found");
         var field = await db.TicketFields.AsNoTracking().Include(f => f.Options).SingleOrDefaultAsync(f => f.Id == fieldId, ct)
                     ?? throw new DomainException(ErrorCodes.TicketFieldNotFound, "Field not found");
         if (!field.IsActive || field.IsHidden || field.IsReadOnly)
@@ -198,7 +201,10 @@ public sealed class TicketFieldService(RelayoDbContext db, RuleService rules, Ru
         if (problem is not null)
             throw Invalid(problem);
         if (changed)
+        {
+            ticket.MarkUpdated(time.GetUtcNow());
             await db.SaveChangesAsync(ct);
+        }
         return changed;
     }
 

@@ -17,6 +17,13 @@ function zoneOffset(zone: string): { label: string; minutes: number } {
   return { label: `UTC${m[1]}${m[2]}:${m[3]}`, minutes }
 }
 
+/** Часовые пояса IANA с текущим смещением, по возрастанию смещения: для страниц компании и времени работы офиса. */
+export const timeZoneOptions = () =>
+  ['UTC', ...Intl.supportedValuesOf('timeZone').filter((z) => z.includes('/'))]
+    .map((zone) => ({ zone, ...zoneOffset(zone) }))
+    .sort((a, b) => a.minutes - b.minutes || a.zone.localeCompare(b.zone))
+    .map((z) => ({ value: z.zone, label: `(${z.label}) ${z.zone.replaceAll('_', ' ')}` }))
+
 /**
  * Настройки компании, как раздел «Компания» в Usedesk. Пока здесь только часовой пояс: по нему правила считают
  * «напомнить в 09:00», потом по нему же будут рабочее время и SLA.
@@ -32,14 +39,7 @@ export function CompanyPage() {
     if (data) form.setFieldsValue(data)
   }, [data, form])
 
-  const zones = useMemo(
-    () =>
-      ['UTC', ...Intl.supportedValuesOf('timeZone').filter((z) => z.includes('/'))]
-        .map((zone) => ({ zone, ...zoneOffset(zone) }))
-        .sort((a, b) => a.minutes - b.minutes || a.zone.localeCompare(b.zone))
-        .map((z) => ({ value: z.zone, label: `(${z.label}) ${z.zone.replaceAll('_', ' ')}` })),
-    [],
-  )
+  const zones = useMemo(timeZoneOptions, [])
 
   const save = useMutation({
     mutationFn: settingsApi.saveCompany,

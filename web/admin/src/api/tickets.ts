@@ -1,6 +1,6 @@
 import { api, type User } from './client'
 
-export type TicketStatus = 'New' | 'InProgress' | 'WaitingClient' | 'Closed'
+export type TicketStatus = 'New' | 'Opened' | 'InProgress' | 'WaitingClient' | 'Closed'
 export type MessageAuthor = 'Client' | 'Operator' | 'System'
 export type Channel = 'Widget' | 'Telegram' | 'WhatsApp'
 export type TicketSource = 'Relayo' | 'Usedesk'
@@ -36,6 +36,31 @@ export interface TicketSummary {
   reminderAt: string | null
   /** Теги по алфавиту. */
   tags: TagChoice[] | null
+  /** SLA: политика (своя или по умолчанию) и текущие сроки, ближайший первым. */
+  sla: TicketSla | null
+}
+
+export type SlaMetric = 'FirstReply' | 'NextReply' | 'Resolution'
+
+export interface SlaTimer {
+  metric: SlaMetric
+  dueAt: string
+  /** На паузе с этого момента (тикет ждёт клиента или «в работе»). */
+  pausedAt: string | null
+  targetSeconds: number
+}
+
+export interface TicketSla {
+  policyId: string | null
+  policyName: string | null
+  timers: SlaTimer[]
+}
+
+export interface SlaPolicyChoice {
+  id: string
+  name: string
+  isDefault: boolean
+  isActive: boolean
 }
 
 export interface TagChoice {
@@ -46,6 +71,8 @@ export interface TagChoice {
 export interface GroupOption {
   id: string
   name: string
+  /** Удалена в Usedesk: только для фильтров и тикетов, где уже стоит. */
+  isDeleted?: boolean
 }
 
 export interface OperatorMessage {
@@ -123,6 +150,8 @@ export interface TicketFilter {
   priorities?: TicketPriority[]
   /** id тегов: запросы хотя бы с одним из них. */
   tags?: string[]
+  /** Только с нарушенным SLA. */
+  slaBreached?: boolean
 }
 
 export const ticketsApi = {
@@ -131,6 +160,7 @@ export const ticketsApi = {
     for (const s of f.statuses ?? []) params.append('status', s)
     for (const p of f.priorities ?? []) params.append('priority', p)
     for (const tag of f.tags ?? []) params.append('tag', tag)
+    if (f.slaBreached) params.append('sla', 'breached')
     for (const key of ['channel', 'assignee', 'groupId', 'siteId', 'clientId', 'search', 'createdFrom', 'updatedFrom'] as const)
       if (f[key]) params.set(key, f[key])
     return api<{ items: TicketSummary[]; total: number }>(`/api/tickets/search?${params}`)
@@ -161,6 +191,7 @@ export const ticketsApi = {
   /** Внутренняя заметка: клиенту не уходит. */
   note: (id: string, chatId: string, text: string, files: File[] = []) => post(`/api/tickets/${id}/notes`, chatId, text, files),
   groups: () => api<GroupOption[]>('/api/tickets/groups'),
+  slaPolicies: () => api<SlaPolicyChoice[]>('/api/tickets/sla-policies'),
   setGroup: (id: string, groupId: string | null) =>
     api<TicketSummary>(`/api/tickets/${id}/group`, { method: 'PUT', body: JSON.stringify({ groupId }) }),
   assign: (id: string) => api<TicketSummary>(`/api/tickets/${id}/assign`, { method: 'POST' }),

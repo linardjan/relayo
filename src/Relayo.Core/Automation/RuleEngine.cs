@@ -25,8 +25,15 @@ public sealed record AutomatedMessage(
     TelegramDelivery? Telegram,
     WhatsAppDelivery? WhatsApp = null);
 
-/// <summary>Таймер «не ответил N минут»: проверить правило через Minutes после сообщения MessageId.</summary>
-public sealed record RuleTimer(Guid RuleId, string Type, int Minutes, Guid MessageId);
+/// <summary>
+/// Таймер правила: проверить правило через Minutes. «Не ответил» — после сообщения MessageId; «тикет не менялся»
+/// и «с создания тикета» — от <paramref name="Since"/> (время изменения или создания тикета).
+/// <paramref name="Anchor"/> — последнее действие клиента или сотрудника, от которого пошла цепочка таймеров: до
+/// следующего такого действия правило-таймер срабатывает на тикете не больше раза. У таймеров SLA <paramref name="Since"/> —
+/// срок, к которому они привязаны, <paramref name="At"/> — когда проверить (срок минус или плюс N минут).
+/// </summary>
+public sealed record RuleTimer(Guid RuleId, string Type, int Minutes, Guid MessageId, DateTimeOffset? Since = null,
+    DateTimeOffset? Anchor = null, DateTimeOffset? At = null);
 
 /// <summary>HTTP-запрос правила к отправке: подставленный и зашифрованный (в адресе и заголовках бывают токены).</summary>
 public sealed record RuleHttpRequest(string RuleName, long TicketNumber, string ProtectedRequest);
@@ -64,6 +71,7 @@ public sealed class RuleEngine(
     AdminLinks links,
     Company.CompanySettingsService company,
     Tags.TagService tags,
+    Sla.SlaTracker sla,
     TimeProvider time,
     ILogger<RuleEngine> logger)
 {
@@ -111,8 +119,14 @@ public sealed class RuleEngine(
         if (!stopped)
             await RunChainAsync(rules, run, evt.MessageId, ct);
 
+        // Сроки SLA — по тикету после правил (они могли сменить статус, приоритет, политику).
+        await db.SaveChangesAsync(ct);
+        var slaUpdate = await sla.ActualizeAsync(ticket, ct);
+        run.TicketChanged |= slaUpdate.Changed;
         await db.SaveChangesAsync(ct);
         await tx.CommitAsync(ct);
+        timers.AddRange(IdleTimersFor(rules, ticket, evt.TicketCreated, null));
+        timers.AddRange(SlaTimersFor(rules, slaUpdate.Due));
         return new RuleRunResult(ticket.Id, run.TicketChanged, run.Messages, timers, run.Requests, run.ReminderAt);
     }
 
@@ -133,12 +147,34 @@ public sealed class RuleEngine(
         // Внутренние заметки клиенту не видны: ответом они не считаются.
         var messages = db.Messages.AsNoTracking()
             .Where(m => chatIds.Contains(m.ChatId) && m.Visibility == MessageVisibility.Public);
-        var lastOperatorAt = await messages.Where(m => m.Author == MessageAuthor.Operator && m.OperatorId != null)
-            .MaxAsync(m => (DateTimeOffset?)m.CreatedAt, ct);
+        var trigger = $"{timer.Type} {timer.Minutes} min";
 
         bool due;
-        if (timer.Type == NoOperatorReply)
+        if (timer.Type is RuleCatalog.SlaDueSoon or RuleCatalog.SlaBreached)
         {
+            // Срок, к которому привязан таймер, всё ещё действует (не выполнен, не сдвинут, не на паузе), и правило по нему
+            // ещё не срабатывало.
+            var deadline = timer.Since;
+            var from = deadline?.AddMinutes(-timer.Minutes);
+            due = deadline is { } d
+                  && await db.TicketSlaTimers.AnyAsync(t => t.TicketId == ticket.Id && t.DueAt == d && t.PausedAt == null, ct)
+                  && !await db.RuleExecutions.AnyAsync(e => e.RuleId == rule.Id && e.TicketId == ticket.Id
+                                                            && e.Trigger == trigger && e.CreatedAt >= from, ct);
+        }
+        else if (timer.Type is RuleCatalog.NoTicketUpdate or RuleCatalog.TicketAge)
+        {
+            // «Не менялся»: с момента отсчёта тикет не менялся. Таймеров на одно затишье бывает несколько (каждое событие
+            // заводит свой) — срабатывает первый: правило с этим таймером после отсчёта ещё не срабатывало на тикете.
+            var anchor = timer.Anchor ?? timer.Since;
+            due = timer.Since is { } since
+                  && (timer.Type == RuleCatalog.TicketAge || ticket.UpdatedAt <= since)
+                  && !await db.RuleExecutions.AnyAsync(e => e.RuleId == rule.Id && e.TicketId == ticket.Id
+                                                            && e.Trigger == trigger && e.CreatedAt >= anchor, ct);
+        }
+        else if (timer.Type == NoOperatorReply)
+        {
+            var lastOperatorAt = await messages.Where(m => m.Author == MessageAuthor.Operator && m.OperatorId != null)
+                .MaxAsync(m => (DateTimeOffset?)m.CreatedAt, ct);
             // Первое сообщение клиента после последнего ответа оператора — то, от которого отсчитан таймер.
             var firstUnanswered = await messages
                 .Where(m => m.Author == MessageAuthor.Client && (lastOperatorAt == null || m.CreatedAt > lastOperatorAt))
@@ -157,16 +193,28 @@ public sealed class RuleEngine(
 
         var context = await contexts.LoadAsync(ticket, null, ct);
         var run = new Run(ticket, context);
+        var updatedBefore = ticket.UpdatedAt;
+        var timers = new List<RuleTimer>();
         if (RuleMatcher.Matches(rule, context.Conditions))
         {
-            await ApplyAsync(rule, $"{timer.Type} {timer.Minutes} min", run, ct);
+            var rules = await ActiveRulesAsync(ct);
+            await ApplyAsync(rule, trigger, run, ct);
             if (!rule.StopProcessing)
-                await RunChainAsync(await ActiveRulesAsync(ct), run, null, ct);
+                await RunChainAsync(rules, run, null, ct);
+            // Правило изменило тикет — отсчёт «не менялся N минут» начинается заново (как last_updated_at в Usedesk):
+            // «через 15 минут спросить, через 20 минут после вопроса закрыть». Сработавшие правила не перезаводятся.
+            if (ticket.UpdatedAt != updatedBefore)
+                timers.AddRange(IdleTimersFor(rules.Where(r => !run.Executed.Contains(r.Id)), ticket, false,
+                    timer.Anchor ?? timer.Since ?? updatedBefore));
+            await db.SaveChangesAsync(ct);
+            var slaUpdate = await sla.ActualizeAsync(ticket, ct);
+            run.TicketChanged |= slaUpdate.Changed;
+            timers.AddRange(SlaTimersFor(rules, slaUpdate.Due));
         }
 
         await db.SaveChangesAsync(ct);
         await tx.CommitAsync(ct);
-        return new RuleRunResult(ticket.Id, run.TicketChanged, run.Messages, [], run.Requests, run.ReminderAt);
+        return new RuleRunResult(ticket.Id, run.TicketChanged, run.Messages, timers, run.Requests, run.ReminderAt);
     }
 
     /// <summary>
@@ -434,12 +482,26 @@ public sealed class RuleEngine(
                     break;
                 }
 
+                case "set_sla_policy" when Guid.TryParse(action.Value, out var slaPolicyId):
+                    if (!await db.SlaPolicies.AnyAsync(p => p.Id == slaPolicyId && p.IsEnabled && !p.IsDeleted, ct))
+                        skipped.Add("set_sla_policy: the policy is disabled or deleted");
+                    else
+                    {
+                        // Сроки считаются заново и при той же политике — как update_sla_policy в Usedesk.
+                        ticket.SetSlaPolicy(slaPolicyId, now);
+                        run.TicketChanged = true;
+                        done.Add("set_sla_policy");
+                    }
+                    break;
+
                 default:
                     skipped.Add($"{action.Type}: not supported");
                     break;
             }
         }
 
+        if (tagsChanged || changedFields.Count > 0)
+            ticket.MarkUpdated(now);
         if (ticket.Status != statusBefore)
         {
             run.Changes.Enqueue(new RuleChange("status_changed", null, rule.Name));
@@ -579,6 +641,7 @@ public sealed class RuleEngine(
         var chat = ticket.Chats.FirstOrDefault(c => c.Id == chatId) ?? ticket.Chats.MaxBy(c => c.LastMessageAt)!;
         var message = Message.AutomationNote(chat, text, now);
         db.Messages.Add(message);
+        ticket.MarkUpdated(now);
         await db.SaveChangesAsync(ct);
         return new AutomatedMessage(null,
             new OperatorMessageView(message.Id, chat.Id, message.Author, TicketService.AutoReplyName, message.Text,
@@ -628,6 +691,49 @@ public sealed class RuleEngine(
                 .Select(t => new RuleTimer(r.Id, type, t.Minutes!.Value, messageId)))
             .Distinct()
             .ToList();
+    }
+
+    /// <summary>
+    /// Таймеры от времени тикета: «не менялся N минут» — на каждое событие открытого тикета, от его UpdatedAt после
+    /// правил; «с создания прошло N минут» — на создание тикета. <paramref name="anchor"/> — у таймеров, заведённых
+    /// сработавшим таймером: последнее действие людей, до следующего правило не повторяется (иначе «не менялся 20 минут»
+    /// с действием срабатывало бы каждые 20 минут).
+    /// </summary>
+    private static IEnumerable<RuleTimer> IdleTimersFor(IEnumerable<Rule> rules, Ticket ticket, bool ticketCreated,
+        DateTimeOffset? anchor)
+    {
+        if (!ticket.IsOpen)
+            yield break;
+        foreach (var rule in rules)
+        {
+            foreach (var t in rule.Definition.WhenAll.Concat(rule.Definition.WhenAny).Where(t => t.Minutes > 0).DistinctBy(t => (t.Type, t.Minutes)))
+            {
+                if (t.Type == RuleCatalog.NoTicketUpdate)
+                    yield return new RuleTimer(rule.Id, t.Type, t.Minutes!.Value, Guid.Empty, ticket.UpdatedAt, anchor);
+                else if (t.Type == RuleCatalog.TicketAge && ticketCreated)
+                    yield return new RuleTimer(rule.Id, t.Type, t.Minutes!.Value, Guid.Empty, ticket.CreatedAt);
+            }
+        }
+    }
+
+    /// <summary>
+    /// Таймеры SLA: «до срока осталось N минут» и «срок нарушен N минут назад» — на каждый новый или сдвинутый срок.
+    /// Если момент уже прошёл (до срока меньше N), проверка — сразу.
+    /// </summary>
+    private IEnumerable<RuleTimer> SlaTimersFor(IEnumerable<Rule> rules, IReadOnlyList<Sla.SlaDue> due)
+    {
+        if (due.Count == 0)
+            yield break;
+        var now = time.GetUtcNow();
+        foreach (var rule in rules)
+            foreach (var t in rule.Definition.WhenAll.Concat(rule.Definition.WhenAny)
+                         .Where(t => t.Type is RuleCatalog.SlaDueSoon or RuleCatalog.SlaBreached && t.Minutes > 0)
+                         .DistinctBy(t => (t.Type, t.Minutes)))
+                foreach (var d in due)
+                {
+                    var at = t.Type == RuleCatalog.SlaDueSoon ? d.DueAt.AddMinutes(-t.Minutes!.Value) : d.DueAt.AddMinutes(t.Minutes!.Value);
+                    yield return new RuleTimer(rule.Id, t.Type, t.Minutes.Value, Guid.Empty, d.DueAt, null, at < now ? now : at);
+                }
     }
 
     /// <summary>Изменение тикета, которое сделало правило: событие для цепочки.</summary>

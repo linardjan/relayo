@@ -1,3 +1,4 @@
+import { SlaTimerTag, useNow } from '../inbox/TicketSla'
 import { App as AntApp, Button, Input, Select, Space, Table, Tag, Tooltip, Typography } from 'antd'
 import { BellOutlined, CaretRightOutlined, PlusOutlined, SearchOutlined } from '@ant-design/icons'
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
@@ -13,12 +14,13 @@ import { Page, SoonTag } from '../layout/Page'
 import { errorText } from '../settings/errors'
 import { formatDateTime } from '../format'
 
-const OPEN: TicketStatus[] = ['New', 'InProgress', 'WaitingClient']
+const OPEN: TicketStatus[] = ['New', 'Opened', 'InProgress', 'WaitingClient']
 const ALL_STATUSES: TicketStatus[] = [...OPEN, 'Closed']
 
 /** Готовые фильтры слева, как «Сохранённые фильтры» Usedesk. */
 const views: { key: string; statuses?: TicketStatus[]; assignee?: string }[] = [
   { key: 'new', statuses: ['New'] },
+  { key: 'opened', statuses: ['Opened'] },
   { key: 'mine', statuses: OPEN, assignee: 'me' },
   { key: 'unassigned', statuses: OPEN, assignee: 'none' },
   { key: 'inProgress', statuses: ['InProgress'] },
@@ -51,6 +53,7 @@ export function RequestsPage() {
   const navigate = useNavigate()
   const queryClient = useQueryClient()
   const { user } = useAuth()
+  const now = useNow()
   const [params, setParams] = useSearchParams()
   const [text, setText] = useState(params.get('search') ?? '')
   const [selected, setSelected] = useState<string[]>([])
@@ -61,6 +64,7 @@ export function RequestsPage() {
     statuses: params.get('status')?.split(',').filter(Boolean) as TicketStatus[] | undefined,
     priorities: params.get('priority')?.split(',').filter(Boolean) as TicketPriority[] | undefined,
     tags: params.get('tag')?.split(',').filter(Boolean),
+    slaBreached: params.get('sla') === 'breached',
     channel: (params.get('channel') as Channel) || undefined,
     assignee: params.get('assignee') ?? undefined,
     groupId: params.get('groupId') ?? undefined,
@@ -259,7 +263,16 @@ export function RequestsPage() {
               style={{ minWidth: 120 }}
               popupMatchSelectWidth={false}
             />
-            {(['type', 'sla', 'company'] as const).map((key) => (
+            <Select
+              allowClear
+              variant="borderless"
+              placeholder={t('requests.filters.sla')}
+              value={params.get('sla') ?? undefined}
+              onChange={(v) => set({ sla: v, view: undefined })}
+              options={[{ value: 'breached', label: `${t('requests.filters.sla')}: ${t('sla.breached')}` }]}
+              popupMatchSelectWidth={false}
+            />
+            {(['type', 'company'] as const).map((key) => (
               <Tooltip key={key} title={t('common.comingSoon')}>
                 <Select disabled variant="borderless" placeholder={t(`requests.filters.${key}`)} popupMatchSelectWidth={false} />
               </Tooltip>
@@ -344,7 +357,12 @@ export function RequestsPage() {
                 ),
               },
               { title: t('requests.columns.agent'), width: '12%', render: (_, r) => r.assigneeName ?? '' },
-              { title: 'SLA', width: 60, render: () => '' },
+              {
+                title: 'SLA',
+                width: 130,
+                // Ближайший срок: сервер отдаёт сроки по возрастанию.
+                render: (_, r) => (r.sla?.timers[0] ? <SlaTimerTag timer={r.sla.timers[0]} now={now} short /> : ''),
+              },
               { title: t('requests.columns.created'), width: 150, render: (_, r) => <RelativeDate iso={r.createdAt} /> },
               { title: t('requests.columns.updated'), width: 150, render: (_, r) => <RelativeDate iso={r.lastMessageAt} /> },
               {

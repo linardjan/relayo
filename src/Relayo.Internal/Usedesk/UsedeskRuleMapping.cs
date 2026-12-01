@@ -23,11 +23,18 @@ public sealed record UsedeskRuleLookups(
     IReadOnlySet<int> EmailChannels,
     IReadOnlyDictionary<int, UsedeskFieldLink>? Fields = null,
     IReadOnlyDictionary<string, Guid>? Tags = null,
-    IReadOnlyDictionary<string, UsedeskFieldTag>? FieldTags = null)
+    IReadOnlyDictionary<string, UsedeskFieldTag>? FieldTags = null,
+    IReadOnlyDictionary<int, UsedeskChannelRef>? UsedeskChannels = null)
 {
     public static readonly UsedeskRuleLookups Empty = new(new Dictionary<int, Guid>(), new Dictionary<int, Guid>(),
         new Dictionary<int, string>(), new HashSet<int>());
 }
+
+/// <summary>
+/// Канал Usedesk, на который ссылаются условия правил: по нему видно, удалён ли он и какого он вида
+/// (<see cref="UsedeskImportService.Platform"/>).
+/// </summary>
+public sealed record UsedeskChannelRef(string Name, string Platform, bool Deleted);
 
 /// <summary>
 /// Тег, который в Usedesk ставит доп. поле с add_tag: вариант списка с тем же именем. В Relayo значения полей тегами
@@ -97,8 +104,29 @@ public static partial class UsedeskRuleMapping
         var whatAll = new List<RuleCondition>(derived);
         var whatAny = new List<RuleCondition>();
         var anyAlwaysMet = false;
+        var anyNeverMet = false;
         foreach (var c in t.Conditions)
         {
+            // Канал удалён в Usedesk (и не перенесён): новых тикетов из него не будет. «Канал = удалённый» никогда
+            // не выполняется, «канал ≠ удалённый» — всегда.
+            if (DeletedChannel(c, lookups) is { } deleted)
+            {
+                var what = $"channel #{deleted.Id}{(deleted.Name is { } dn ? $" “{dn}”" : "")}";
+                if (c.Condition?.Trim() is "not_equals")
+                {
+                    notes.Add($"Condition “channel is not {what}” dropped: the channel is deleted in Usedesk, the condition is always met");
+                    if (IsOr(c.Boolean))
+                        anyAlwaysMet = true;
+                }
+                else if (IsOr(c.Boolean))
+                {
+                    notes.Add($"Condition “channel is {what}” dropped: the channel is deleted in Usedesk, new tickets do not come from it");
+                    anyNeverMet = true;
+                }
+                else
+                    missing.Add($"Condition “channel equals {deleted.Id}”: {what} is deleted in Usedesk, the rule cannot fire on new tickets");
+                continue;
+            }
             var (condition, problem) = Condition(c, lookups, notes);
             if (condition is not null)
                 (IsOr(c.Boolean) ? whatAny : whatAll).Add(condition);
@@ -110,6 +138,8 @@ public static partial class UsedeskRuleMapping
         }
         if (anyAlwaysMet)
             whatAny.Clear();
+        else if (anyNeverMet && whatAny.Count == 0)
+            missing.Add("“One of the conditions”: all its channels are deleted in Usedesk, the rule cannot fire on new tickets");
 
         var actions = new List<RuleAction>();
         foreach (var a in t.Actions.OrderBy(a => a.Id))
@@ -136,7 +166,13 @@ public static partial class UsedeskRuleMapping
             missing.Add("The rule has no actions");
 
         var name = UsedeskMapping.Clip(t.Name, Core.Automation.Rule.NameMaxLength) is { Length: > 0 } n ? n : $"Usedesk rule {t.Id}";
-        if (missing.Count > 0 && t.Enabled)
+        // Удалённое правило — для истории (журнал старых тикетов ссылается на него): выключенным, с пометкой в имени.
+        if (t.Deleted)
+        {
+            name = UsedeskMapping.DeletedName(name, Core.Automation.Rule.NameMaxLength);
+            notes.Insert(0, "Deleted in Usedesk: imported disabled for the history");
+        }
+        else if (missing.Count > 0 && t.Enabled)
             notes.Insert(0, "Imported disabled: some parts have no match in Relayo");
         else if (!t.Enabled)
             notes.Insert(0, "Disabled in Usedesk: imported disabled");
@@ -144,7 +180,7 @@ public static partial class UsedeskRuleMapping
         var input = new RuleInput(
             name,
             Description(t.Description, missing),
-            IsEnabled: t.Enabled && missing.Count == 0,
+            IsEnabled: t.Enabled && !t.Deleted && missing.Count == 0,
             IsManual: t.Manual,
             UseWordForms: t.UseWordForms,
             IgnoreHtml: t.IgnoreHtml,
@@ -179,6 +215,9 @@ public static partial class UsedeskRuleMapping
                 return (new RuleTrigger("out_of_hours_message"), null, null);
             case "message_from_agent" when condition.Length == 0:
                 return (new RuleTrigger("operator_replied"), null, null);
+            case "comment_from_agent" when condition.Length == 0:
+                notes.Add("Internal note event: only notes written by agents, notes added by rules do not start rules");
+                return (new RuleTrigger(RuleCatalog.NoteAdded), null, null);
             case "ticket_created":
                 return (new RuleTrigger("ticket_created"), null, null);
 
@@ -210,12 +249,24 @@ public static partial class UsedeskRuleMapping
             // Смена доп. поля: событие «изменилось поле» и, если задано, условие «поле = новое значение».
             case "ticket_changed" when condition.StartsWith(FieldPrefix, StringComparison.Ordinal):
             {
-                if (!IsAny(e.Value))
-                    return (null, null, Unsupported("Relayo cannot check the previous value of a field"));
                 var (field, problem) = Field(condition, lookups);
                 if (field is null)
                     return (null, null, Unsupported(problem!));
                 var trigger = new RuleTrigger(RuleCatalog.FieldChanged, FieldId: field.Id);
+                if (!IsAny(e.Value))
+                {
+                    // У флажка два состояния: «было снято → стало отмечено» — то же, что «изменилось и отмечено».
+                    // У списка и текста прежнее значение Relayo не проверяет.
+                    if (field.Type != TicketFieldType.Checkbox)
+                        return (null, null, Unsupported("Relayo cannot check the previous value of a field"));
+                    var (before, beforeProblem) = FieldValue(field, e.Value);
+                    if (before is null)
+                        return (null, null, Unsupported(beforeProblem!));
+                    var after = before == "true" ? "false" : "true";
+                    if (!IsAny(e.NewValue) && FieldValue(field, e.NewValue).Value != after)
+                        return (null, null, Unsupported("the checkbox has the same value before and after"));
+                    return (trigger, new RuleCondition("ticket_field", "eq", after, field.Id), null);
+                }
                 if (IsAny(e.NewValue))
                     return (trigger, null, null);
                 var (value, valueProblem) = FieldValue(field, e.NewValue);
@@ -284,6 +335,19 @@ public static partial class UsedeskRuleMapping
                 return (new RuleTrigger(client ? RuleEngine.NoOperatorReply : RuleEngine.NoClientReply, minutes), null, null);
             }
 
+            // «Прошло N» с последнего изменения тикета / с его создания — таймеры от времени тикета.
+            case "last_updated_at" or "published_at" when condition is "datetime_more_than" or "datetime_passed":
+            {
+                var (minutes, problem) = Interval(e.Value, notes);
+                if (minutes is null)
+                    return (null, null, Unsupported(problem!));
+                var idle = e.Target.Trim() == "last_updated_at";
+                notes.Add(idle
+                    ? "Timer “no changes”: counted from the last message, note or change of the ticket; fires once per pause and only for open tickets"
+                    : "Timer “since the ticket was created”: fires once and only if the ticket is still open");
+                return (new RuleTrigger(idle ? RuleCatalog.NoTicketUpdate : RuleCatalog.TicketAge, minutes), null, null);
+            }
+
             default:
                 return (null, null, Unsupported(EventProblem(e.Target.Trim(), condition)));
         }
@@ -294,11 +358,11 @@ public static partial class UsedeskRuleMapping
         "ticket_changed" => condition.StartsWith("ticket_field", StringComparison.Ordinal) ? "custom fields are not in Relayo yet"
             : condition == "priority" ? "unknown priority event"
             : "Relayo has no such event",
-        "comment_from_agent" => "Relayo has no event for internal notes yet",
+        "comment_from_agent" => "Relayo checks only the note event itself, without conditions of the event",
         "message_from_bot" => "Relayo has no event for bot messages",
         "trigger" => "Relayo has no “another rule ran” event (changes made by rules do start rules)",
         "always" => "Relayo has no “any change” event",
-        "published_at" or "last_updated_at" => "Relayo has no timer from ticket creation or last change yet",
+        "published_at" or "last_updated_at" => "only “more than N” timers are supported",
         "last_client_commented_at" or "last_user_commented_at" => "only “more than N” timers are supported",
         "message_from_client" or "message_from_agent" => "time conditions of events are not in Relayo yet",
         _ when target.StartsWith("sla", StringComparison.Ordinal) => "SLA is not in Relayo",
@@ -359,9 +423,13 @@ public static partial class UsedeskRuleMapping
                     return (null, Unsupported("unknown channel format"));
                 if (lookups.Channels.TryGetValue(id, out var key))
                     return (new RuleCondition("channel", equality, key), null);
-                return (null, Unsupported(lookups.EmailChannels.Contains(id)
-                    ? "rule conditions on email channels are not in Relayo yet"
-                    : $"channel #{id} is not imported yet"));
+                if (lookups.EmailChannels.Contains(id))
+                    return (null, Unsupported("rule conditions on email channels are not in Relayo yet"));
+                if (lookups.UsedeskChannels?.TryGetValue(id, out var channel) == true)
+                    return (null, Unsupported(channel.Platform.ToLowerInvariant() is "telegram" or "widget" or "usedesk_chat" or "chat" or "whatsapp" or "pact"
+                        ? $"channel #{id} “{channel.Name}” ({channel.Platform}) is not imported yet (import Channels first)"
+                        : $"channel #{id} “{channel.Name}” ({channel.Platform}) is not available in Relayo"));
+                return (null, Unsupported($"channel #{id} is not imported yet"));
             }
             // «Тег равен» — у тикета есть тег, «не равен» — нет.
             case "tag":
@@ -372,8 +440,16 @@ public static partial class UsedeskRuleMapping
                     "text_not_equals" or "not_equals" => "neq",
                     _ => null,
                 };
+                if (op is "text_contains" or "text_not_contains")
+                {
+                    // «Тег содержит текст»: имя одного из тегов тикета содержит текст (без учёта регистра).
+                    var part = c.Value!.Trim();
+                    return part.Length > Core.Tags.Tag.NameMaxLength
+                        ? (null, Unsupported("the text is longer than a tag name"))
+                        : (new RuleCondition("tag_name", op == "text_contains" ? "contains" : "not_contains", part), null);
+                }
                 if (tagOp is null)
-                    return (null, Unsupported("Relayo checks only whether the ticket has a tag"));
+                    return (null, Unsupported("Relayo has no such check for tags"));
                 var names = TagList(c.Value);
                 if (names.Count != 1)
                     return (null, Unsupported("only one tag can be checked"));
@@ -424,6 +500,13 @@ public static partial class UsedeskRuleMapping
                     return (null, Unsupported("Relayo has no such check for fields"));
                 if (fieldOp is "contains" or "not_contains" && field.Type != TicketFieldType.Text)
                     return (null, Unsupported("“contains” works only with text fields"));
+                // «Заполнено» / «не заполнено»: у флажка «нет значения» — снят.
+                if (fieldOp is "eq" or "neq" && c.Value?.Trim().ToLowerInvariant() is "exists" or "does_not_exist" or "not_exists")
+                {
+                    var filled = c.Value.Trim().Equals("exists", StringComparison.OrdinalIgnoreCase) == (fieldOp == "eq");
+                    var empty = field.Type == TicketFieldType.Checkbox ? "false" : "none";
+                    return (new RuleCondition("ticket_field", filled ? "neq" : "eq", empty, field.Id), null);
+                }
                 var (value, valueProblem) = FieldValue(field, c.Value);
                 return value is null ? (null, Unsupported(valueProblem!)) : (new RuleCondition("ticket_field", fieldOp, value, field.Id), null);
             }
@@ -441,6 +524,22 @@ public static partial class UsedeskRuleMapping
                 return priority is null
                     ? (null, Unsupported($"unknown priority “{Short(c.Value)}”"))
                     : (new RuleCondition("priority", priorityOp, priority.ToString()), null);
+            }
+            // Кто написал последним: в Usedesk автор — в condition (client, trigger…), иногда в value.
+            case "last_message_from":
+            {
+                var who = (op is "equals" or "not_equals" or "" ? c.Value : op)?.Trim().ToLowerInvariant();
+                var author = who switch
+                {
+                    "client" => "client",
+                    "trigger" or "bot" or "rule" => "rule",
+                    "user" or "agent" or "operator" => "operator",
+                    _ => null,
+                };
+                if (author is null)
+                    return (null, Unsupported($"unknown author “{Short(who)}”"));
+                notes.Add("“Last message from”: the last message the client sees; internal notes are not counted");
+                return (new RuleCondition("last_message_from", op == "not_equals" ? "neq" : "eq", author), null);
             }
             // «Есть напоминание»: да / нет — в condition (yes / no), а иногда в value. Сколько осталось до напоминания
             // (reminder_calendar_*, reminder_working_time_*) — нет.
@@ -461,12 +560,25 @@ public static partial class UsedeskRuleMapping
         }
     }
 
+    /// <summary>
+    /// Условие «канал = N», где канал удалён в Usedesk (или его строки нет вовсе) и в Relayo не перенесён.
+    /// Без сведений о каналах Usedesk (<see cref="UsedeskRuleLookups.UsedeskChannels"/>) — null.
+    /// </summary>
+    private static (int Id, string? Name)? DeletedChannel(UsedeskTriggerCondition c, UsedeskRuleLookups lookups)
+    {
+        if (c.Target.Trim() != "channel" || lookups.UsedeskChannels is not { } all || c.Condition?.Trim() is not ("equals" or "not_equals")
+            || !TryInt(c.Value, out var id) || lookups.Channels.ContainsKey(id) || lookups.EmailChannels.Contains(id))
+            return null;
+        if (!all.TryGetValue(id, out var channel))
+            return (id, null);
+        return channel.Deleted ? (id, channel.Name) : null;
+    }
+
     private static string ConditionProblem(string target) => target switch
     {
         _ when target.StartsWith("ticket_field", StringComparison.Ordinal) => "custom fields are not in Relayo yet",
         "sla_policy" => "SLA is not in Relayo",
         "assignee_online_status" or "agents_online_status" => "agent online status is not in Relayo yet",
-        "last_message_from" => "Relayo cannot check who wrote the last message yet",
         "attach" => "Relayo cannot check attachments in rules yet",
         "subject" or "client_name" or "client_email" => "Relayo has no such condition yet",
         _ => "Relayo has no such condition",
@@ -583,8 +695,7 @@ public static partial class UsedeskRuleMapping
             case 8:
                 return (TicketStatus.New, null);
             case 1:
-                notes.Add("Usedesk status Opened is New in Relayo");
-                return (TicketStatus.New, null);
+                return (TicketStatus.Opened, null);
             case 6:
                 return (TicketStatus.InProgress, null);
             case 5:

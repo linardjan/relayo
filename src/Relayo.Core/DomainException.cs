@@ -56,4 +56,5 @@ public static class ErrorCodes
     public const string TicketFieldNotFound = "ticket_field_not_found";
     public const string TagNotFound = "tag_not_found";
     public const string TagNameTaken = "tag_name_taken";
+    public const string SlaPolicyNotFound = "sla_policy_not_found";
 }

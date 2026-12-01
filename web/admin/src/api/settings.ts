@@ -1,3 +1,4 @@
+import type { TicketPriority } from './tickets'
 import { api, type Role } from './client'
 
 export interface SiteKey {
@@ -242,11 +243,51 @@ export interface AgentGroup {
   id: string
   name: string
   memberCount: number
+  /** Удалена в Usedesk, перенесена для истории: не предлагается для выбора. */
+  isDeleted?: boolean
 }
 
-/** Общие настройки компании. timeZone — id IANA (Asia/Nicosia): по нему «напомнить в 09:00» в правилах. */
+/** День графика работы офиса (с понедельника): начало и конец «ЧЧ:ММ», «23:59» — до полуночи. */
+export interface WorkingDay {
+  enabled: boolean
+  start: string
+  end: string
+  hasBreak: boolean
+  breakStart?: string | null
+  breakEnd?: string | null
+}
+
+/** Общие настройки компании. timeZone — id IANA (Asia/Nicosia): по нему «напомнить в 09:00» в правилах и рабочее время. */
 export interface CompanySettings {
   timeZone: string
+  /** 7 дней с понедельника; без него при сохранении — график не меняется. */
+  workingHours?: WorkingDay[]
+}
+
+export type SlaMetric = 'FirstReply' | 'NextReply' | 'Resolution'
+
+/** Цель политики SLA: метрика × приоритет → секунды. */
+export interface SlaTarget {
+  metric: SlaMetric
+  priority: TicketPriority
+  seconds: number
+}
+
+export interface SlaPolicyInput {
+  name: string
+  isEnabled: boolean
+  isDefault: boolean
+  useWorkingHours: boolean
+  countNotes: boolean
+  byAssignee: boolean
+  targets: SlaTarget[]
+}
+
+export interface SlaPolicy extends SlaPolicyInput {
+  id: string
+  position: number
+  isDeleted: boolean
+  usedeskId: number | null
 }
 
 export type LdapSecurity = 'Ldaps' | 'StartTls'
@@ -336,6 +377,12 @@ export const settingsApi = {
     ),
 
   company: () => api<CompanySettings>('/api/settings/company'),
+  slaPolicies: () => api<SlaPolicy[]>('/api/settings/sla'),
+  slaPolicy: (id: string) => api<SlaPolicy>(`/api/settings/sla/${id}`),
+  createSlaPolicy: (input: SlaPolicyInput) => api<SlaPolicy>('/api/settings/sla', json('POST', input)),
+  updateSlaPolicy: (id: string, input: SlaPolicyInput) => api<SlaPolicy>(`/api/settings/sla/${id}`, json('PUT', input)),
+  reorderSlaPolicies: (order: string[]) => api<SlaPolicy[]>('/api/settings/sla/order', json('PUT', order)),
+  deleteSlaPolicy: (id: string) => api<void>(`/api/settings/sla/${id}`, json('DELETE')),
   saveCompany: (input: CompanySettings) => api<CompanySettings>('/api/settings/company', json('PUT', input)),
 
   ldap: () => api<LdapSettings>('/api/settings/ldap'),

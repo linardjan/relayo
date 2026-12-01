@@ -73,6 +73,12 @@ public sealed class RelayoDbContext(DbContextOptions<RelayoDbContext> options) :
 
     public DbSet<Tags.TicketTag> TicketTags => Set<Tags.TicketTag>();
 
+    public DbSet<Sla.SlaPolicy> SlaPolicies => Set<Sla.SlaPolicy>();
+
+    public DbSet<Sla.TicketSlaTimer> TicketSlaTimers => Set<Sla.TicketSlaTimer>();
+
+    public DbSet<Sla.TicketSlaResult> TicketSlaResults => Set<Sla.TicketSlaResult>();
+
     protected override void OnModelCreating(ModelBuilder modelBuilder) =>
         modelBuilder.ApplyConfigurationsFromAssembly(typeof(RelayoDbContext).Assembly);
 }

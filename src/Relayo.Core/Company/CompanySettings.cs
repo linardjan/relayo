@@ -32,12 +32,27 @@ public sealed class CompanySettings
     /// </summary>
     public string TimeZone { get; private set; } = DefaultTimeZone;
 
+    /// <summary>График работы офиса (7 дней с понедельника); null — круглосуточно (<see cref="WorkingCalendar.AllDay"/>).</summary>
+    public List<WorkingDay>? WorkingHours { get; private set; }
+
     public DateTimeOffset UpdatedAt { get; private set; }
 
     public void SetTimeZone(string timeZone, DateTimeOffset now)
     {
         TimeZone = CompanyTime.Find(timeZone)?.Id
                    ?? throw new DomainException(ErrorCodes.InvalidInput, $"Unknown time zone “{timeZone}”");
+        UpdatedAt = now;
+    }
+
+    public void SetWorkingHours(IReadOnlyList<WorkingDay> days, DateTimeOffset now)
+    {
+        if (WorkingCalendar.Validate(days) is { } problem)
+            throw new DomainException(ErrorCodes.InvalidInput, problem);
+        WorkingHours = days.Select(d => d with
+        {
+            Start = d.Start.Trim(), End = d.End.Trim(),
+            BreakStart = d.HasBreak ? d.BreakStart?.Trim() : null, BreakEnd = d.HasBreak ? d.BreakEnd?.Trim() : null,
+        }).ToList();
         UpdatedAt = now;
     }
 }
@@ -56,16 +71,19 @@ public static class CompanyTime
     }
 }
 
-public sealed record CompanySettingsView(string TimeZone);
+/// <summary>Настройки компании: часовой пояс и график работы офиса (7 дней с понедельника).</summary>
+public sealed record CompanySettingsView(string TimeZone, IReadOnlyList<WorkingDay> WorkingHours);
 
-public sealed record CompanySettingsInput(string? TimeZone);
+/// <param name="WorkingHours">null — график не менять.</param>
+public sealed record CompanySettingsInput(string? TimeZone, IReadOnlyList<WorkingDay>? WorkingHours = null);
 
 public sealed class CompanySettingsService(RelayoDbContext db, TimeProvider time)
 {
     public async Task<CompanySettingsView> GetAsync(CancellationToken ct)
     {
         var settings = await db.CompanySettings.AsNoTracking().SingleOrDefaultAsync(ct);
-        return new CompanySettingsView(settings?.TimeZone ?? CompanySettings.DefaultTimeZone);
+        return new CompanySettingsView(settings?.TimeZone ?? CompanySettings.DefaultTimeZone,
+            settings?.WorkingHours ?? WorkingCalendar.AllDay);
     }
 
     public async Task<CompanySettingsView> UpdateAsync(CompanySettingsInput input, CancellationToken ct)
@@ -73,11 +91,23 @@ public sealed class CompanySettingsService(RelayoDbContext db, TimeProvider time
         var timeZone = input.TimeZone ?? string.Empty;
         var settings = await db.CompanySettings.SingleOrDefaultAsync(ct);
         if (settings is null)
-            db.CompanySettings.Add(new CompanySettings(timeZone, time.GetUtcNow()));
+        {
+            settings = new CompanySettings(timeZone, time.GetUtcNow());
+            db.CompanySettings.Add(settings);
+        }
         else
             settings.SetTimeZone(timeZone, time.GetUtcNow());
+        if (input.WorkingHours is { } hours)
+            settings.SetWorkingHours(hours, time.GetUtcNow());
         await db.SaveChangesAsync(ct);
         return await GetAsync(ct);
+    }
+
+    /// <summary>Рабочее время компании: часовой пояс и график работы офиса.</summary>
+    public async Task<WorkingCalendar> CalendarAsync(CancellationToken ct)
+    {
+        var hours = await db.CompanySettings.AsNoTracking().Select(s => s.WorkingHours).SingleOrDefaultAsync(ct);
+        return new WorkingCalendar(await TimeZoneAsync(ct), hours);
     }
 
     /// <summary>Часовой пояс компании. Если сохранённый пояс неизвестен системе — пояс по умолчанию.</summary>

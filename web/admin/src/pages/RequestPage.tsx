@@ -1,3 +1,4 @@
+import { TicketSlaBlock } from '../inbox/TicketSla'
 import { Alert, App as AntApp, Button, Empty, Segmented, Select, Space, Spin, Tag, Tooltip, Typography } from 'antd'
 import { CopyOutlined, CrownFilled, EditOutlined, EyeInvisibleOutlined, LeftOutlined, PaperClipOutlined, RightOutlined, RobotOutlined, ShareAltOutlined } from '@ant-design/icons'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
@@ -20,7 +21,7 @@ import { errorText } from '../settings/errors'
 import { formatDateTime } from '../format'
 import { REQUEST_ORDER_KEY, RelativeDate } from './RequestsPage'
 
-const STATUSES: TicketStatus[] = ['New', 'InProgress', 'WaitingClient', 'Closed']
+const STATUSES: TicketStatus[] = ['New', 'Opened', 'InProgress', 'WaitingClient', 'Closed']
 
 /**
  * Страница запроса, как карточка запроса в Usedesk: сверху группа, SLA и переход к соседним запросам; заголовок
@@ -110,7 +111,7 @@ export function RequestPage() {
               placeholder={t('ticket.noGroup')}
               value={ticket.groupId ?? undefined}
               onChange={(g) => setGroup.mutate(g ?? null)}
-              options={groups.data?.map((g) => ({ value: g.id, label: g.name }))}
+              options={groups.data?.filter((g) => !g.isDeleted || g.id === ticket.groupId).map((g) => ({ value: g.id, label: g.name }))}
               style={{ minWidth: 200 }}
             />
             <Tooltip title={t('common.comingSoon')}>
@@ -141,6 +142,10 @@ export function RequestPage() {
 
           <div className="request-fields">
             <TicketFields ticketId={ticket.id} inline />
+          </div>
+          <div className="request-sla">
+            <Typography.Text type="secondary">SLA:</Typography.Text>
+            <TicketSlaBlock sla={ticket.sla} />
           </div>
           <div className="request-tags">
             <div className="request-tags-edit">

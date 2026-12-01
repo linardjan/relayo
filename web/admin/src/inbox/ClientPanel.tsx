@@ -1,3 +1,4 @@
+import { TicketSlaBlock } from './TicketSla'
 import { App as AntApp, Collapse, Descriptions, Empty, Select, Tag, Typography } from 'antd'
 import { CheckCircleOutlined, ExportOutlined, WarningOutlined } from '@ant-design/icons'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
@@ -163,12 +164,15 @@ function TicketSection({ details }: { details: TicketDetails }) {
           placeholder={t('ticket.noGroup')}
           value={ticket.groupId ?? undefined}
           loading={groups.isLoading || setGroup.isPending}
-          options={(groups.data ?? []).map((g) => ({ value: g.id, label: g.name }))}
+          options={(groups.data ?? []).filter((g) => !g.isDeleted || g.id === ticket.groupId).map((g) => ({ value: g.id, label: g.name }))}
           onChange={(value?: string) => setGroup.mutate(value ?? null)}
         />
       </Descriptions.Item>
       <Descriptions.Item label={t('ticket.priorityLabel')}>
         <PrioritySelect ticket={ticket} size="small" />
+      </Descriptions.Item>
+      <Descriptions.Item label="SLA">
+        <TicketSlaBlock sla={ticket.sla} />
       </Descriptions.Item>
       <Descriptions.Item label={t('ticket.reminder')}>
         <ReminderControl ticket={ticket} size="small" />

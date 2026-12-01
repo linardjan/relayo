@@ -47,13 +47,26 @@ public sealed class RuleContextLoader(RelayoDbContext db)
             ? await db.Users.Where(u => u.Id == assignee).Select(u => u.Alias).SingleOrDefaultAsync(ct)
             : null;
         var fields = await FieldValuesAsync(ticket.Id, ct);
-        var tags = (await db.TicketTags.AsNoTracking().Where(t => t.TicketId == ticket.Id).Select(t => t.TagId).ToListAsync(ct))
-            .ToHashSet();
+        var tagRows = await db.TicketTags.AsNoTracking().Where(t => t.TicketId == ticket.Id)
+            .Join(db.Tags, tt => tt.TagId, t => t.Id, (tt, t) => new { t.Id, t.Name }).ToListAsync(ct);
+        // Последнее сообщение, видное клиенту: заметки — переписка сотрудников, служебные — не диалог.
+        var last = await db.Messages.AsNoTracking()
+            .Where(m => chatIds.Contains(m.ChatId) && m.Visibility == MessageVisibility.Public && m.Author != MessageAuthor.System)
+            .OrderByDescending(m => m.CreatedAt).Select(m => new { m.Author, m.OperatorId }).FirstOrDefaultAsync(ct);
+        var lastFrom = last switch
+        {
+            null => null,
+            { Author: MessageAuthor.Client } => "client",
+            { OperatorId: not null } => "operator",
+            _ => "rule",
+        };
 
         return new TicketRuleContext(
             new RuleContext(lastClient?.Channel, channelKey, client.SiteId, ticket.Status, ticket.AssigneeId,
                 client.IsVerified, (eventMessage ?? lastClient)?.Text, client.Locale, ticket.GroupId, fields,
-                ticket.Priority, ticket.ReminderAt is not null, tags),
+                ticket.Priority, ticket.ReminderAt is not null, tagRows.Select(t => t.Id).ToHashSet(),
+                tagRows.Select(t => t.Name).ToList(), lastFrom,
+                (await Sla.SlaTracker.PolicyForAsync(db, ticket.SlaPolicyId, ct))?.Id),
             (eventMessage ?? lastClient)?.ChatId,
             client.DisplayName ?? client.ExternalClientId,
             alias);

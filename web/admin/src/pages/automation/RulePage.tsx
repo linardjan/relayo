@@ -10,6 +10,7 @@ import {
   conditionFields,
   fieldChanged,
   fieldCondition,
+  MESSAGE_AUTHORS,
   rulesApi,
   setField,
   triggerTypes,
@@ -621,6 +622,7 @@ function ValueInput({
   const sites = useQuery({ queryKey: ['sites'], queryFn: settingsApi.sites, enabled: kind === 'Site' })
   const users = useQuery({ queryKey: ['users'], queryFn: settingsApi.users, enabled: kind === 'User' || kind === 'Agents' })
   const groups = useQuery({ queryKey: ['groups'], queryFn: settingsApi.groups, enabled: kind === 'Group' || kind === 'Agents' })
+  const slaPolicies = useQuery({ queryKey: ['sla-policies'], queryFn: ticketsApi.slaPolicies, enabled: kind === 'SlaPolicy' })
 
   const select = (options: { value: string; label: string }[]) => (
     <Select value={value ?? undefined} placeholder={t('rules.choose')} onChange={(v) => onChange(v)} options={options} showSearch optionFilterProp="label" />
@@ -640,7 +642,7 @@ function ValueInput({
     case 'Site':
       return select((sites.data ?? []).map((s) => ({ value: s.id, label: `${s.name} (${s.code})` })))
     case 'Status':
-      return select(['New', 'InProgress', 'WaitingClient', 'Closed'].map((s) => ({ value: s, label: t(`ticket.status.${s}`) })))
+      return select(['New', 'Opened', 'InProgress', 'WaitingClient', 'Closed'].map((s) => ({ value: s, label: t(`ticket.status.${s}`) })))
     case 'User':
       return select([
         ...(allowNone ? [{ value: 'none', label: t('ticket.unassigned') }] : []),
@@ -674,6 +676,15 @@ function ValueInput({
       return select(PRIORITIES.map((p) => ({ value: p, label: t(`ticket.priority.${p}`) })))
     case 'Tag':
       return <TagValueInput value={value} onChange={onChange} />
+    case 'SlaPolicy':
+      // Удалённые и выключенные — только если уже выбраны (перенесённые правила).
+      return select(
+        (slaPolicies.data ?? [])
+          .filter((p) => p.isActive || p.id === value)
+          .map((p) => ({ value: p.id, label: p.isDefault ? `${p.name} (${t('sla.default')})` : p.name })),
+      )
+    case 'MessageAuthor':
+      return select(MESSAGE_AUTHORS.map((a) => ({ value: a, label: t(`rules.authors.${a}`) })))
     case 'Boolean':
       return select([
         { value: 'true', label: t('rules.yes') },

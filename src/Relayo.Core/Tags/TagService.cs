@@ -135,8 +135,8 @@ public sealed class TagService(RelayoDbContext db, TimeProvider time)
     /// </summary>
     public async Task<bool> SetTicketTagsAsync(Guid ticketId, IReadOnlyList<string>? names, CancellationToken ct)
     {
-        if (!await db.Tickets.AnyAsync(t => t.Id == ticketId, ct))
-            throw new DomainException(ErrorCodes.TicketNotFound, "Ticket not found");
+        var ticket = await db.Tickets.SingleOrDefaultAsync(t => t.Id == ticketId, ct)
+                     ?? throw new DomainException(ErrorCodes.TicketNotFound, "Ticket not found");
         names ??= [];
         if (names.Count > MaxPerTicket)
             throw new DomainException(ErrorCodes.InvalidInput, $"A ticket can have up to {MaxPerTicket} tags");
@@ -149,6 +149,7 @@ public sealed class TagService(RelayoDbContext db, TimeProvider time)
         db.TicketTags.RemoveRange(removed);
         var now = time.GetUtcNow();
         db.TicketTags.AddRange(added.Select(id => new TicketTag(ticketId, id, now)));
+        ticket.MarkUpdated(now);
         await db.SaveChangesAsync(ct);
         return true;
     }

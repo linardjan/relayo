@@ -28,6 +28,14 @@ public sealed class AgentGroup
 
     public void LinkUsedesk(int usedeskId) => UsedeskId = usedeskId;
 
+    /// <summary>
+    /// Удалена в Usedesk, перенесена для истории: на неё ссылаются старые тикеты и правила. Для новых тикетов,
+    /// сотрудников и доп. полей не предлагается.
+    /// </summary>
+    public bool IsDeleted { get; private set; }
+
+    public void MarkDeleted() => IsDeleted = true;
+
     public void Rename(string name)
     {
         name = name.Trim();

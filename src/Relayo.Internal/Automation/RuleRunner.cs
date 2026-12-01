@@ -12,8 +12,13 @@ namespace Relayo.Internal.Automation;
 public sealed record RuleEventOccurred(Guid TicketId, string Kind, Guid? MessageId = null, bool TicketCreated = false,
     Guid? FieldId = null);
 
-/// <summary>Сработал таймер «не ответил N минут» (отложенное сообщение Wolverine, хранится в БД).</summary>
-public sealed record RuleTimerElapsed(Guid TicketId, Guid RuleId, string Type, int Minutes, Guid MessageId);
+/// <summary>
+/// Сработал таймер правила (отложенное сообщение Wolverine, хранится в БД): «не ответил N минут» — от MessageId,
+/// «тикет не менялся» и «с создания тикета» — от Since.
+/// </summary>
+public sealed record RuleTimerElapsed(Guid TicketId, Guid RuleId, string Type, int Minutes, Guid MessageId,
+    DateTimeOffset? Since = null, DateTimeOffset? Anchor = null);
+
 
 /// <summary>
 /// Пора проверить напоминание тикета (отложенное сообщение Wolverine, хранится в БД). Срабатывает, только если
@@ -45,6 +50,20 @@ public sealed class AutomationEvents(IMessageBus bus)
     public ValueTask ScheduleReminderAsync(Guid ticketId, DateTimeOffset at) =>
         bus.ScheduleAsync(new TicketReminderDue(ticketId, at), at);
 
+    /// <summary>Сотрудник добавил внутреннюю заметку: условия на текст проверяют её текст.</summary>
+    public ValueTask NoteAddedAsync(Guid ticketId, Guid messageId) =>
+        bus.PublishAsync(new RuleEventOccurred(ticketId, RuleCatalog.NoteAdded, messageId));
+
+    /// <summary>
+    /// Тикет изменился так, что правила на это не запускаются (группа, тема, напоминание): событие нужно только для
+    /// таймера «тикет не менялся N минут» — отсчёт начинается заново.
+    /// </summary>
+    public ValueTask TicketUpdatedAsync(Guid ticketId) =>
+        bus.PublishAsync(new RuleEventOccurred(ticketId, TicketUpdated));
+
+    /// <summary>Событие без правил (<see cref="TicketUpdatedAsync"/>): в справочнике событий его нет.</summary>
+    public const string TicketUpdated = "ticket_updated";
+
     /// <summary>Сотрудник поменял теги тикета.</summary>
     public ValueTask TagsChangedAsync(Guid ticketId) =>
         bus.PublishAsync(new RuleEventOccurred(ticketId, RuleCatalog.TagsChanged));
@@ -73,7 +92,8 @@ public sealed class RuleRunner(IServiceScopeFactory scopes)
     {
         await using var scope = scopes.CreateAsyncScope();
         var result = await scope.ServiceProvider.GetRequiredService<RuleEngine>()
-            .RunTimerAsync(new RuleTimer(timer.RuleId, timer.Type, timer.Minutes, timer.MessageId), timer.TicketId, ct);
+            .RunTimerAsync(new RuleTimer(timer.RuleId, timer.Type, timer.Minutes, timer.MessageId, timer.Since, timer.Anchor),
+                timer.TicketId, ct);
         await DeliverAsync(scope.ServiceProvider, result, ct);
         return result;
     }
@@ -132,15 +152,31 @@ public sealed class RuleEventHandler(RuleRunner runner)
     public async Task Handle(RuleEventOccurred evt, IMessageContext context, CancellationToken ct)
     {
         var result = await runner.RunAsync(evt, ct);
-        // Таймеры «не ответил N минут»: проверим через N минут, был ли ответ.
-        foreach (var timer in result.Timers)
-            await context.ScheduleAsync(new RuleTimerElapsed(evt.TicketId, timer.RuleId, timer.Type, timer.Minutes, timer.MessageId),
-                TimeSpan.FromMinutes(timer.Minutes));
+        await ScheduleTimersAsync(result, context);
         await ScheduleReminderAsync(result, context);
     }
 
-    public async Task Handle(RuleTimerElapsed timer, IMessageContext context, CancellationToken ct) =>
-        await ScheduleReminderAsync(await runner.RunTimerAsync(timer, ct), context);
+    public async Task Handle(RuleTimerElapsed timer, IMessageContext context, CancellationToken ct)
+    {
+        var result = await runner.RunTimerAsync(timer, ct);
+        await ScheduleTimersAsync(result, context);
+        await ScheduleReminderAsync(result, context);
+    }
+
+    /// <summary>Таймеры: через N минут проверим, был ли ответ или менялся ли тикет.</summary>
+    private static async Task ScheduleTimersAsync(RuleRunResult result, IMessageContext context)
+    {
+        foreach (var timer in result.Timers)
+        {
+            var message = new RuleTimerElapsed(result.TicketId, timer.RuleId, timer.Type, timer.Minutes, timer.MessageId,
+                timer.Since, timer.Anchor);
+            // Таймеры SLA — к моменту относительно срока, остальные — через N минут.
+            if (timer.At is { } at)
+                await context.ScheduleAsync(message, at);
+            else
+                await context.ScheduleAsync(message, TimeSpan.FromMinutes(timer.Minutes));
+        }
+    }
 
     public Task Handle(TicketReminderDue due, IMessageContext context, CancellationToken ct) =>
         runner.FireReminderAsync(due, context, ct);

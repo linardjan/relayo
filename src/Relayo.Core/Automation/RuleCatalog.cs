@@ -24,6 +24,10 @@ public enum RuleValueKind
     Reminder,
     /// <summary>Тег (<see cref="Tags.Tag"/>): id.</summary>
     Tag,
+    /// <summary>Кто написал последнее сообщение: <see cref="RuleCatalog.MessageAuthors"/>.</summary>
+    MessageAuthor,
+    /// <summary>Политика SLA (<see cref="Sla.SlaPolicy"/>): id.</summary>
+    SlaPolicy,
 }
 
 public sealed record RuleTriggerType(string Type, bool HasMinutes);
@@ -50,6 +54,24 @@ public static class RuleCatalog
     /// <summary>Сотрудник или правило добавили или убрали теги тикета.</summary>
     public const string TagsChanged = "tags_changed";
 
+    /// <summary>Сотрудник добавил внутреннюю заметку (comment_from_agent в Usedesk). Заметки правил — не событие.</summary>
+    public const string NoteAdded = "note_added";
+
+    /// <summary>Таймер: тикет не менялся N минут (last_updated_at в Usedesk) — ни сообщений, ни заметок, ни изменений.</summary>
+    public const string NoTicketUpdate = "no_ticket_update";
+
+    /// <summary>Таймер: с создания тикета прошло N минут (published_at в Usedesk).</summary>
+    public const string TicketAge = "ticket_age";
+
+    /// <summary>Таймер: до срока SLA (любой метрики) осталось N минут (sla_before_next_fail в Usedesk).</summary>
+    public const string SlaDueSoon = "sla_due_soon";
+
+    /// <summary>Таймер: срок SLA нарушен N минут назад (sla_after_last_fail в Usedesk).</summary>
+    public const string SlaBreached = "sla_breached";
+
+    /// <summary>Автор последнего сообщения, видного клиенту: клиент, сотрудник или правило (автоответ).</summary>
+    public static readonly IReadOnlyList<string> MessageAuthors = ["client", "operator", "rule"];
+
     public static readonly IReadOnlyList<RuleTriggerType> Triggers =
     [
         new("client_message", false),
@@ -64,9 +86,14 @@ public static class RuleCatalog
         new(PriorityChanged, false),
         new(ReminderFired, false),
         new(TagsChanged, false),
+        new(NoteAdded, false),
         // Таймеры: «оператор не ответил за N минут» (п. 2.1 ТЗ, отложенные сообщения Wolverine).
         new("no_operator_reply", true),
         new("no_client_reply", true),
+        new(NoTicketUpdate, true),
+        new(TicketAge, true),
+        new(SlaDueSoon, true),
+        new(SlaBreached, true),
     ];
 
     private static readonly string[] Equality = ["eq", "neq"];
@@ -83,6 +110,11 @@ public static class RuleCatalog
         new("has_reminder", ["eq"], RuleValueKind.Boolean),
         // «eq» — тег у тикета есть, «neq» — нет.
         new("tag", Equality, RuleValueKind.Tag),
+        // Имя одного из тегов тикета содержит текст / ни одно не содержит.
+        new("tag_name", ["contains", "not_contains"], RuleValueKind.Text),
+        new("last_message_from", Equality, RuleValueKind.MessageAuthor),
+        // Политика SLA тикета (поставленная правилом или по умолчанию).
+        new("sla_policy", Equality, RuleValueKind.SlaPolicy),
         new("client_verified", ["eq"], RuleValueKind.Boolean),
         new("message_text", ["contains", "not_contains", "eq", "neq", "regex"], RuleValueKind.Text),
         new("client_locale", Equality, RuleValueKind.Text),
@@ -117,5 +149,7 @@ public static class RuleCatalog
         new("clear_reminder", RuleValueKind.None),
         new("add_tag", RuleValueKind.Tag),
         new("remove_tag", RuleValueKind.Tag),
+        // Политика SLA тикета (update_sla_policy в Usedesk): сроки считаются заново от этого момента.
+        new("set_sla_policy", RuleValueKind.SlaPolicy),
     ];
 }

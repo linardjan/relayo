@@ -1,11 +1,17 @@
 namespace Relayo.Core.Conversations;
 
+/// <summary>
+/// Статусы — как в Usedesk: New — новый, без исполнителя; Opened — открыт, клиент ждёт ответа (так становится сам);
+/// InProgress — «в работе»: ставит сотрудник или правило, SLA на паузе; WaitingClient — ждём клиента; Closed.
+/// Хранится строкой: порядок значений в БД не важен.
+/// </summary>
 public enum TicketStatus
 {
     New,
     InProgress,
     WaitingClient,
     Closed,
+    Opened,
 }
 
 /// <summary>Приоритет запроса — те же четыре, что в Usedesk (low, medium, urgent, extreme).</summary>
@@ -91,6 +97,12 @@ public sealed class Ticket
 
     public List<Chat> Chats { get; private set; } = [];
 
+    /// <summary>Политика SLA, поставленная правилом; null — политика по умолчанию.</summary>
+    public Guid? SlaPolicyId { get; private set; }
+
+    /// <summary>С этого момента считается SLA: смена политики или переоткрытие. null — с создания тикета.</summary>
+    public DateTimeOffset? SlaStartedAt { get; private set; }
+
     public bool IsOpen => Status != TicketStatus.Closed;
 
     public static Ticket Open(Guid clientId, DateTimeOffset now) => new()
@@ -104,7 +116,9 @@ public sealed class Ticket
 
     public void OnClientMessage(string text, Channel channel, DateTimeOffset now)
     {
-        Status = AssigneeId is null ? TicketStatus.New : TicketStatus.InProgress;
+        // «В работе» сотрудник ставит сам: сообщение клиента его не сбрасывает.
+        if (Status != TicketStatus.InProgress)
+            Status = AssigneeId is null ? TicketStatus.New : TicketStatus.Opened;
         LastClientChannel = channel;
         Touch(text, now);
     }
@@ -120,7 +134,7 @@ public sealed class Ticket
     {
         AssigneeId = operatorId;
         if (Status == TicketStatus.New)
-            Status = TicketStatus.InProgress;
+            Status = TicketStatus.Opened;
         UpdatedAt = now;
     }
 
@@ -132,8 +146,22 @@ public sealed class Ticket
             Close(now);
             return;
         }
+        // Переоткрытый тикет: срок решения SLA считается заново (как в Usedesk).
+        if (Status == TicketStatus.Closed)
+            SlaStartedAt = now;
         Status = status;
         ClosedAt = null;
+        UpdatedAt = now;
+    }
+
+    /// <summary>
+    /// Политика SLA тикета (update_sla_policy в Usedesk); null — политика по умолчанию. Сроки считаются заново от этого
+    /// момента: срок ответа — «от сейчас», если клиент ждёт ответа.
+    /// </summary>
+    public void SetSlaPolicy(Guid? policyId, DateTimeOffset now)
+    {
+        SlaPolicyId = policyId;
+        SlaStartedAt = now;
         UpdatedAt = now;
     }
 
@@ -151,7 +179,7 @@ public sealed class Ticket
     public void Unassign(DateTimeOffset now)
     {
         AssigneeId = null;
-        if (Status == TicketStatus.InProgress)
+        if (Status is TicketStatus.Opened or TicketStatus.InProgress)
             Status = TicketStatus.New;
         UpdatedAt = now;
     }
@@ -210,7 +238,7 @@ public sealed class Ticket
         if (!IsOpen)
             return false;
         if (Status == TicketStatus.WaitingClient)
-            Status = AssigneeId is null ? TicketStatus.New : TicketStatus.InProgress;
+            Status = AssigneeId is null ? TicketStatus.New : TicketStatus.Opened;
         UpdatedAt = now;
         return true;
     }
@@ -224,9 +252,15 @@ public sealed class Ticket
             LastMessagePreview = other.LastMessagePreview;
         }
         if (Status == TicketStatus.WaitingClient)
-            Status = AssigneeId is null ? TicketStatus.New : TicketStatus.InProgress;
+            Status = AssigneeId is null ? TicketStatus.New : TicketStatus.Opened;
         UpdatedAt = now;
     }
+
+    /// <summary>
+    /// Тикет изменился без смены его полей: заметка, теги, доп. поля. От UpdatedAt считает таймер правил
+    /// «тикет не менялся N минут» (как last_updated_at в Usedesk).
+    /// </summary>
+    public void MarkUpdated(DateTimeOffset now) => UpdatedAt = now;
 
     private void Touch(string text, DateTimeOffset now)
     {

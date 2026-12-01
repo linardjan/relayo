@@ -50,6 +50,8 @@ public static class CoreServiceCollectionExtensions
         services.AddScoped<Fields.TicketFieldService>();
         services.AddScoped<Company.CompanySettingsService>();
         services.AddScoped<Tags.TagService>();
+        services.AddScoped<Sla.SlaTracker>();
+        services.AddScoped<Sla.SlaService>();
 
         services.AddSingleton(database);
         services.AddHostedService<DatabaseInitializer>();

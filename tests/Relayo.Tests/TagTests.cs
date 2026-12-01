@@ -153,9 +153,10 @@ public class TagTests
     [Fact]
     public void Usedesk_tag_condition_with_other_operators_is_not_imported()
     {
-        var m = UsedeskRuleMapping.Rule(Trigger(conditions: [new("and", "tag", null, "text_contains", "Распред")]), Lookups);
+        var m = UsedeskRuleMapping.Rule(Trigger(conditions: [new("and", "tag", null, "text_contains_regexp", "Распред")]), Lookups);
         Assert.False(m.Complete);
     }
+
     [Fact]
     public void Usedesk_reply_in_json_is_imported_by_its_message()
     {

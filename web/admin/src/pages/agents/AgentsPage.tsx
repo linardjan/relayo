@@ -92,7 +92,18 @@ export function AgentsPage() {
             pagination={false}
             locale={{ emptyText: t('agents.noGroups') }}
             columns={[
-              { title: t('agents.groupName'), dataIndex: 'name' },
+              {
+                title: t('agents.groupName'),
+                dataIndex: 'name',
+                render: (name: string, g) =>
+                  g.isDeleted ? (
+                    <Tooltip title={t('agents.deletedGroupHelp')}>
+                      <span className="group-deleted">{name}</span>
+                    </Tooltip>
+                  ) : (
+                    name
+                  ),
+              },
               { title: t('agents.memberCount'), dataIndex: 'memberCount', width: 200 },
               {
                 width: 100,

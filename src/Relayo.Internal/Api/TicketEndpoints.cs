@@ -51,9 +51,12 @@ internal static class TicketEndpoints
         tickets.MapGet("/search", (TicketService service, ClaimsPrincipal user, [FromQuery] TicketStatus[]? status,
                 Channel? channel, string? assignee, Guid? groupId, Guid? siteId, Guid? clientId, string? search,
                 DateTimeOffset? createdFrom, DateTimeOffset? createdTo, DateTimeOffset? updatedFrom, DateTimeOffset? updatedTo,
-                [FromQuery] TicketPriority[]? priority, [FromQuery] Guid[]? tag, int? page, int? pageSize, CancellationToken ct) =>
+                [FromQuery] TicketPriority[]? priority, [FromQuery] Guid[]? tag, string? sla, int? page, int? pageSize, CancellationToken ct) =>
             service.SearchAsync(new TicketFilter(status, channel, assignee, groupId, siteId, clientId, search, createdFrom,
-                createdTo, updatedFrom, updatedTo, priority, tag), UserId(user), page ?? 1, pageSize ?? 25, ct));
+                createdTo, updatedFrom, updatedTo, priority, tag, sla == "breached"), UserId(user), page ?? 1, pageSize ?? 25, ct));
+
+        // Политики SLA: для правил и карточки тикета.
+        tickets.MapGet("/sla-policies", (Relayo.Core.Sla.SlaService sla, CancellationToken ct) => sla.ChoicesAsync(ct));
 
         // Все теги: для выбора в карточке, фильтре и правилах.
         tickets.MapGet("/tags", (TagService tags, CancellationToken ct) => tags.ChoicesAsync(ct));
@@ -98,11 +101,13 @@ internal static class TicketEndpoints
 
         // Внутренняя заметка: те же поля, что у ответа. Видят только сотрудники, клиенту ничего не уходит.
         tickets.MapPost("/{id:guid}/notes", async (Guid id, HttpRequest http, ClaimsPrincipal user,
-            TicketService service, AttachmentLimits limits, OperatorNotifier operators, CancellationToken ct) =>
+            TicketService service, AttachmentLimits limits, OperatorNotifier operators, AutomationEvents automation,
+            CancellationToken ct) =>
         {
             var request = await ReadReplyAsync(http, limits, ct);
             var note = await service.AddNoteAsync(id, request.ChatId, UserId(user), request.Text, request.Files, ct);
             await operators.MessageCreatedAsync(id, note);
+            await automation.NoteAddedAsync(id, note.Id);
             return note;
         }).WithMetadata(new RequestSizeLimitAttribute(
             ((IEndpointRouteBuilder)api).ServiceProvider.GetRequiredService<AttachmentLimits>().MaxBytes + FormFiles.FormOverheadBytes));
@@ -110,10 +115,11 @@ internal static class TicketEndpoints
         tickets.MapGet("/groups", (TicketService service, CancellationToken ct) => service.ListGroupsAsync(ct));
 
         tickets.MapPut("/{id:guid}/group", async (Guid id, SetGroupRequest request, TicketService service,
-            OperatorNotifier operators, CancellationToken ct) =>
+            OperatorNotifier operators, AutomationEvents automation, CancellationToken ct) =>
         {
             var summary = await service.SetGroupAsync(id, request.GroupId, ct);
             await operators.TicketChangedAsync(summary);
+            await automation.TicketUpdatedAsync(id);
             return summary;
         });
 
@@ -165,10 +171,11 @@ internal static class TicketEndpoints
         });
 
         tickets.MapPut("/{id:guid}/subject", async (Guid id, SetSubjectRequest request, TicketService service,
-            OperatorNotifier operators, CancellationToken ct) =>
+            OperatorNotifier operators, AutomationEvents automation, CancellationToken ct) =>
         {
             var summary = await service.SetSubjectAsync(id, request.Subject, ct);
             await operators.TicketChangedAsync(summary);
+            await automation.TicketUpdatedAsync(id);
             return summary;
         });
 
@@ -192,6 +199,7 @@ internal static class TicketEndpoints
             if (summary.ReminderAt is { } at)
                 await automation.ScheduleReminderAsync(id, at);
             await operators.TicketChangedAsync(summary);
+            await automation.TicketUpdatedAsync(id);
             return summary;
         });
 

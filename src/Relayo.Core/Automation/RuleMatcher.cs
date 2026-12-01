@@ -7,7 +7,8 @@ namespace Relayo.Core.Automation;
 /// <summary>
 /// Всё, что известно о тикете в момент события: по этим данным проверяются условия правила.
 /// <paramref name="Fields"/> — значения доп. полей тикета (id поля → значение, как в <see cref="Relayo.Core.Fields.TicketFieldValue.AsString"/>);
-/// <paramref name="Tags"/> — id тегов тикета.
+/// <paramref name="Tags"/> — id тегов тикета, <paramref name="TagNames"/> — их имена;
+/// <paramref name="LastMessageFrom"/> — автор последнего сообщения, видного клиенту (<see cref="RuleCatalog.MessageAuthors"/>).
 /// </summary>
 public sealed record RuleContext(
     Channel? ChannelType,
@@ -22,7 +23,10 @@ public sealed record RuleContext(
     IReadOnlyDictionary<Guid, string>? Fields = null,
     TicketPriority Priority = TicketPriority.Medium,
     bool HasReminder = false,
-    IReadOnlySet<Guid>? Tags = null);
+    IReadOnlySet<Guid>? Tags = null,
+    IReadOnlyList<string>? TagNames = null,
+    string? LastMessageFrom = null,
+    Guid? SlaPolicyId = null);
 
 /// <summary>Проверка условий правила. Без БД и побочных эффектов, поэтому легко тестируется.</summary>
 public static partial class RuleMatcher
@@ -62,6 +66,11 @@ public static partial class RuleMatcher
             "priority" => Compare(Equal(ctx.Priority.ToString())),
             "has_reminder" => ctx.HasReminder == (value == "true"),
             "tag" => Compare(Guid.TryParse(value, out var tagId) && ctx.Tags?.Contains(tagId) == true),
+            // «Содержит» — хоть один тег, «не содержит» — ни один; словоформы не учитываются: имя тега — не фраза.
+            "tag_name" => (condition.Operator == "not_contains")
+                          != (ctx.TagNames ?? []).Any(name => Contains(name, value, useWordForms: false)),
+            "last_message_from" => Compare(Equal(ctx.LastMessageFrom)),
+            "sla_policy" => Compare(Equal(ctx.SlaPolicyId?.ToString())),
             "client_locale" => Compare(ctx.ClientLocale is not null
                                        && (Equal(ctx.ClientLocale) || ctx.ClientLocale.StartsWith(value + "-", StringComparison.OrdinalIgnoreCase))),
             "message_text" => MatchesText(condition.Operator, value, ctx.MessageText, useWordForms, ignoreHtml),

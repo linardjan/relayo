@@ -224,6 +224,21 @@ internal static class SettingsEndpoints
             return Results.NoContent();
         });
 
+        // Политики SLA: по умолчанию одна, остальные ставят правила.
+        settings.MapGet("/sla", (Relayo.Core.Sla.SlaService service, CancellationToken ct) => service.ListAsync(ct));
+        settings.MapGet("/sla/{id:guid}", (Guid id, Relayo.Core.Sla.SlaService service, CancellationToken ct) => service.GetAsync(id, ct));
+        settings.MapPost("/sla", (Relayo.Core.Sla.SlaPolicyInput input, Relayo.Core.Sla.SlaService service, CancellationToken ct) =>
+            service.CreateAsync(input, ct));
+        settings.MapPut("/sla/order", (IReadOnlyList<Guid> order, Relayo.Core.Sla.SlaService service, CancellationToken ct) =>
+            service.ReorderAsync(order, ct));
+        settings.MapPut("/sla/{id:guid}", (Guid id, Relayo.Core.Sla.SlaPolicyInput input, Relayo.Core.Sla.SlaService service,
+            CancellationToken ct) => service.UpdateAsync(id, input, ct));
+        settings.MapDelete("/sla/{id:guid}", async (Guid id, Relayo.Core.Sla.SlaService service, CancellationToken ct) =>
+        {
+            await service.DeleteAsync(id, ct);
+            return Results.NoContent();
+        });
+
         settings.MapPost("/users/{id:guid}/password", async (Guid id, SetPasswordRequest r, UserAdminService service,
             CancellationToken ct) =>
         {

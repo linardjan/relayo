@@ -66,6 +66,9 @@ public static class UsedeskFieldMapping
     public static FieldMapping Field(UsedeskField f)
     {
         var name = UsedeskMapping.Clip(f.Name, TicketField.NameMaxLength) is { Length: > 0 } n ? n : $"Usedesk field {f.Id}";
+        // Удалённое поле — для истории (значения старых тикетов, правила): выключенным и скрытым, с пометкой в имени.
+        if (f.Deleted)
+            name = UsedeskMapping.DeletedName(name, TicketField.NameMaxLength);
         TicketFieldType? type = f.TypeId switch
         {
             1 => TicketFieldType.Text,
@@ -77,7 +80,9 @@ public static class UsedeskFieldMapping
             return new FieldMapping(name, null, $"Unknown field type #{f.TypeId}", [], []);
 
         var notes = new List<string>();
-        if (!f.Active)
+        if (f.Deleted)
+            notes.Add("Deleted in Usedesk: imported disabled and hidden for the history");
+        else if (!f.Active)
             notes.Add("Disabled in Usedesk: imported disabled");
         if (f.Hidden)
             notes.Add("Hidden from agents: filled in only by rules");
@@ -94,10 +99,13 @@ public static class UsedeskFieldMapping
 
         var options = type == TicketFieldType.List
             ? f.Options.Select(o => new ImportedFieldOption(o.Id,
-                UsedeskMapping.Clip(o.Value, TicketFieldOption.NameMaxLength) is { Length: > 0 } v ? v : $"Option {o.Id}", o.Hidden)).ToList()
+                UsedeskMapping.Clip(o.Value, TicketFieldOption.NameMaxLength) is { Length: > 0 } v ? v : $"Option {o.Id}", o.Hidden,
+                o.Deleted)).ToList()
             : [];
         if (type == TicketFieldType.List && options.Count == 0)
             notes.Add("The list has no options");
+        if (options.Count(o => o.IsDeleted) is > 0 and var deletedOptions)
+            notes.Add($"{deletedOptions} deleted option(s): imported as deleted, not offered for selection");
         return new FieldMapping(name, type, null, options, notes);
     }
 

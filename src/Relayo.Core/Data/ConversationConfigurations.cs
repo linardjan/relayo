@@ -444,3 +444,43 @@ internal sealed class TicketTagConfiguration : IEntityTypeConfiguration<Tags.Tic
         b.HasOne<Tags.Tag>().WithMany().HasForeignKey(t => t.TagId).OnDelete(DeleteBehavior.Cascade);
     }
 }
+
+internal sealed class SlaPolicyConfiguration : IEntityTypeConfiguration<Sla.SlaPolicy>
+{
+    public void Configure(EntityTypeBuilder<Sla.SlaPolicy> b)
+    {
+        b.HasKey(p => p.Id);
+        b.Property(p => p.Name).HasMaxLength(Sla.SlaPolicy.NameMaxLength);
+        b.Property(p => p.Targets).HasConversion(JsonValue<List<Sla.SlaTarget>>.Converter!, JsonValue<List<Sla.SlaTarget>>.Comparer!);
+        b.HasIndex(p => p.UsedeskId).IsUnique().HasFilter("usedesk_id IS NOT NULL");
+    }
+}
+
+internal sealed class TicketSlaTimerConfiguration : IEntityTypeConfiguration<Sla.TicketSlaTimer>
+{
+    public void Configure(EntityTypeBuilder<Sla.TicketSlaTimer> b)
+    {
+        b.HasKey(t => t.Id);
+        b.Property(t => t.Metric).HasConversion<string>().HasMaxLength(16);
+        // Один срок на метрику тикета.
+        b.HasIndex(t => new { t.TicketId, t.Metric }).IsUnique();
+        // Фильтр «SLA нарушено» и сортировка по сроку.
+        b.HasIndex(t => t.DueAt);
+        b.HasIndex(t => t.PolicyId);
+        b.HasOne<Ticket>().WithMany().HasForeignKey(t => t.TicketId).OnDelete(DeleteBehavior.Cascade);
+    }
+}
+
+internal sealed class TicketSlaResultConfiguration : IEntityTypeConfiguration<Sla.TicketSlaResult>
+{
+    public void Configure(EntityTypeBuilder<Sla.TicketSlaResult> b)
+    {
+        b.HasKey(r => r.Id);
+        b.Property(r => r.Metric).HasConversion<string>().HasMaxLength(16);
+        b.HasIndex(r => new { r.TicketId, r.CompletedAt });
+        // Отчёты SLA за период.
+        b.HasIndex(r => new { r.CompletedAt, r.Metric });
+        b.HasIndex(r => r.UsedeskId).IsUnique().HasFilter("usedesk_id IS NOT NULL");
+        b.HasOne<Ticket>().WithMany().HasForeignKey(r => r.TicketId).OnDelete(DeleteBehavior.Cascade);
+    }
+}

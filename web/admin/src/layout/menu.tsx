@@ -89,10 +89,10 @@ export const menu: MenuNode[] = [
     children: [
       { key: '/settings/sites', label: 'nav.sites', ready: true },
       { key: '/settings/company', label: 'nav.company', ready: true },
-      { key: '/settings/office-hours', label: 'nav.officeHours' },
+      { key: '/settings/office-hours', label: 'nav.officeHours', ready: true },
       { key: '/settings/lists', label: 'nav.lists' },
       { key: '/settings/csi', label: 'nav.csi' },
-      { key: '/settings/sla', label: 'nav.sla' },
+      { key: '/settings/sla', label: 'nav.sla', ready: true },
       { key: '/settings/fields', label: 'nav.fields', ready: true },
       { key: '/settings/ldap', label: 'nav.ldap', ready: true },
       { key: '/settings/usedesk', label: 'nav.usedeskImport', ready: true },

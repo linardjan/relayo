@@ -155,7 +155,7 @@ function TicketRow({
   const now = useNow()
   const duration = useDuration()
   // Клиент ждёт ответа оператора: время подсвечивается красным.
-  const awaiting = ticket.status === 'New' || ticket.status === 'InProgress'
+  const awaiting = ticket.status === 'New' || ticket.status === 'Opened' || ticket.status === 'InProgress'
 
   return (
     <div className={`inbox-row${selected ? ' selected' : ''}${unread ? ' unread' : ''}`} onClick={() => onSelect(ticket.id)}>

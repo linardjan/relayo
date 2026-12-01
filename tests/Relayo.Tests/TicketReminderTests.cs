@@ -58,7 +58,7 @@ public class TicketReminderTests
         Assert.NotNull(ticket.ReminderAt);
         Assert.True(ticket.FireReminder(Now.AddHours(1)));
         Assert.Null(ticket.ReminderAt);
-        Assert.Equal(TicketStatus.InProgress, ticket.Status);
+        Assert.Equal(TicketStatus.Opened, ticket.Status);
         // Второй раз то же отложенное сообщение ничего не делает.
         Assert.False(ticket.FireReminder(Now.AddHours(2)));
     }

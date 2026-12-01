@@ -27,9 +27,17 @@ public sealed record TicketSummary(
     string? GroupName,
     TicketPriority Priority = TicketPriority.Medium,
     DateTimeOffset? ReminderAt = null,
-    IReadOnlyList<Tags.TagChoice>? Tags = null);
+    IReadOnlyList<Tags.TagChoice>? Tags = null,
+    TicketSlaView? Sla = null);
 
-public sealed record GroupOption(Guid Id, string Name);
+/// <summary>Срок SLA тикета по метрике: на паузе — с <paramref name="PausedAt"/>.</summary>
+public sealed record SlaTimerView(Sla.SlaMetric Metric, DateTimeOffset DueAt, DateTimeOffset? PausedAt, int TargetSeconds);
+
+/// <summary>SLA тикета: политика (поставленная правилом или по умолчанию) и текущие сроки.</summary>
+public sealed record TicketSlaView(Guid? PolicyId, string? PolicyName, IReadOnlyList<SlaTimerView> Timers);
+
+/// <summary>Группа для выбора; удалённая (<see cref="Users.AgentGroup.IsDeleted"/>) — только для фильтров и старых тикетов.</summary>
+public sealed record GroupOption(Guid Id, string Name, bool IsDeleted = false);
 
 /// <summary>Сотрудник, которому можно назначить запрос. ФИО видят только сотрудники.</summary>
 public sealed record AgentOption(Guid Id, string FullName, string? Alias, OperatorStatus Status);
@@ -51,7 +59,8 @@ public sealed record TicketFilter(
     DateTimeOffset? UpdatedFrom = null,
     DateTimeOffset? UpdatedTo = null,
     IReadOnlyList<TicketPriority>? Priorities = null,
-    IReadOnlyList<Guid>? TagIds = null);
+    IReadOnlyList<Guid>? TagIds = null,
+    bool SlaBreached = false);
 
 public sealed record TicketPage(IReadOnlyList<TicketSummary> Items, int Total);
 
@@ -137,6 +146,12 @@ public sealed class TicketService(RelayoDbContext db, WidgetConversationService 
         // Несколько тегов — тикеты хотя бы с одним из них.
         if (f.TagIds is { Count: > 0 } tagIds)
             q = q.Where(s => db.TicketTags.Any(tt => tt.TicketId == s.Ticket.Id && tagIds.Contains(tt.TagId)));
+        // SLA нарушено: срок прошёл и не на паузе.
+        if (f.SlaBreached)
+        {
+            var now = time.GetUtcNow();
+            q = q.Where(s => db.TicketSlaTimers.Any(x => x.TicketId == s.Ticket.Id && x.PausedAt == null && x.DueAt < now));
+        }
         if (f.Assignee == "me")
             q = q.Where(s => s.Ticket.AssigneeId == currentUserId);
         else if (f.Assignee == "none")
@@ -398,10 +413,12 @@ public sealed class TicketService(RelayoDbContext db, WidgetConversationService 
                        ? throw new DomainException(ErrorCodes.ChatNotFound, "Chat not found in this ticket")
                        : throw new DomainException(ErrorCodes.TicketNotFound, "Ticket not found"));
         var user = await db.Users.AsNoTracking().SingleAsync(u => u.Id == operatorId, ct);
+        var ticket = await db.Tickets.SingleAsync(t => t.Id == ticketId, ct);
 
         var files = await attachments.StoreAsync(uploads, ct);
         var message = Message.Note(chat, operatorId, text, time.GetUtcNow());
         db.Messages.Add(message);
+        ticket.MarkUpdated(message.CreatedAt);
         var views = attachments.Attach(message, files);
         await db.SaveChangesAsync(ct);
 
@@ -411,7 +428,7 @@ public sealed class TicketService(RelayoDbContext db, WidgetConversationService 
 
     /// <summary>Группы, в очередь которых можно перевести тикет. Список нужен всем операторам, не только администраторам.</summary>
     public async Task<IReadOnlyList<GroupOption>> ListGroupsAsync(CancellationToken ct) =>
-        await db.AgentGroups.AsNoTracking().OrderBy(g => g.Name).Select(g => new GroupOption(g.Id, g.Name)).ToListAsync(ct);
+        await db.AgentGroups.AsNoTracking().OrderBy(g => g.Name).Select(g => new GroupOption(g.Id, g.Name, g.IsDeleted)).ToListAsync(ct);
 
     public async Task<TicketSummary> SetGroupAsync(Guid ticketId, Guid? groupId, CancellationToken ct)
     {
@@ -520,14 +537,30 @@ public sealed class TicketService(RelayoDbContext db, WidgetConversationService 
         ClientLabel(r.ClientId, r.ExternalClientId, r.DisplayName), r.ClientVerified, r.SiteCode,
         r.Ticket.AssigneeId, r.AssigneeName, r.Ticket.CreatedAt, r.Ticket.LastMessageAt, r.Ticket.LastMessagePreview,
         r.Ticket.LastClientChannel, r.Ticket.Subject, r.Ticket.Source, r.Ticket.SourceChannel, r.Ticket.GroupId,
-        r.GroupName, r.Ticket.Priority, r.Ticket.ReminderAt);
+        r.GroupName, r.Ticket.Priority, r.Ticket.ReminderAt, Sla: new TicketSlaView(r.Ticket.SlaPolicyId, null, []));
 
-    /// <summary>Теги тикетов в сводках: одним запросом на страницу.</summary>
+    /// <summary>Теги и SLA тикетов в сводках: одним запросом на страницу.</summary>
     private async Task<List<TicketSummary>> WithTagsAsync(IEnumerable<TicketSummary> summaries, CancellationToken ct)
     {
         var list = summaries.ToList();
-        var tags = await Tags.TagService.ForTicketsAsync(db, list.Select(s => s.Id).ToList(), ct);
-        return list.Select(s => s with { Tags = tags[s.Id].ToList() }).ToList();
+        var ids = list.Select(s => s.Id).ToList();
+        var tags = await Tags.TagService.ForTicketsAsync(db, ids, ct);
+        var timers = (await db.TicketSlaTimers.AsNoTracking().Where(t => ids.Contains(t.TicketId)).ToListAsync(ct))
+            .ToLookup(t => t.TicketId, t => new SlaTimerView(t.Metric, t.DueAt, t.PausedAt, t.TargetSeconds));
+        // Политик немного: все разом. Своя у тикета — если действует, иначе политика по умолчанию.
+        var policies = await db.SlaPolicies.AsNoTracking().Select(p => new { p.Id, p.Name, p.IsDefault, p.IsEnabled, p.IsDeleted })
+            .ToListAsync(ct);
+        var fallback = policies.Where(p => p.IsDefault && p.IsEnabled && !p.IsDeleted).Select(p => new { p.Id, p.Name }).FirstOrDefault();
+        return list.Select(s =>
+        {
+            var own = policies.FirstOrDefault(p => p.Id == s.Sla?.PolicyId && p.IsEnabled && !p.IsDeleted);
+            var policy = own is not null ? new { own.Id, own.Name } : fallback;
+            return s with
+            {
+                Tags = tags[s.Id].ToList(),
+                Sla = new TicketSlaView(policy?.Id, policy?.Name, timers[s.Id].OrderBy(t => t.DueAt).ToList()),
+            };
+        }).ToList();
     }
 
     /// <summary>Как клиент подписан у сотрудников: имя (введённое сотрудником или из мессенджера), иначе clientId.</summary>

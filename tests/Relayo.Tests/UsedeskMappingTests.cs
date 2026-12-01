@@ -130,12 +130,15 @@ public class UsedeskMappingTests
             resolved.Split(',', StringSplitOptions.RemoveEmptyEntries).Select(System.Net.IPAddress.Parse).ToList()));
 
     [Fact]
-    public void Groups_deleted_and_demo_are_not_imported_long_names_are_clipped()
+    public void Groups_demo_are_not_imported_deleted_are_marked_long_names_are_clipped()
     {
         UsedeskGroup Group(string name, bool deleted = false, bool demo = false) => new(1, name, deleted, demo, false, true);
 
         Assert.Equal(("Sales", (string?)null), UsedeskMapping.Group(Group("  Sales ")));
-        Assert.Equal((null, "Deleted in Usedesk: not imported"), UsedeskMapping.Group(Group("Old", deleted: true)));
+        Assert.Equal(("Old (deleted)", (string?)null), UsedeskMapping.Group(Group("Old", deleted: true)));
+        var longDeleted = UsedeskMapping.Group(Group(new string('x', 150), deleted: true)).Name!;
+        Assert.Equal(AgentGroup.NameMaxLength, longDeleted.Length);
+        Assert.EndsWith(" (deleted)", longDeleted, StringComparison.Ordinal);
         Assert.Equal((null, "Demo group: not imported"), UsedeskMapping.Group(Group("Demo", demo: true)));
         Assert.Equal((null, "The group has no name"), UsedeskMapping.Group(Group(" ")));
         Assert.Equal(AgentGroup.NameMaxLength, UsedeskMapping.Group(Group(new string('x', 150))).Name!.Length);

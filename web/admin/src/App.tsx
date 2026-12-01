@@ -29,6 +29,9 @@ import { SitePage } from './pages/settings/SitePage'
 import { leaves } from './layout/menu'
 import { SitesPage } from './pages/settings/SitesPage'
 import { TicketFieldPage } from './pages/settings/TicketFieldPage'
+import { SlaPoliciesPage } from './pages/settings/SlaPoliciesPage'
+import { SlaPolicyPage } from './pages/settings/SlaPolicyPage'
+import { OfficeHoursPage } from './pages/settings/OfficeHoursPage'
 import { TicketFieldsPage } from './pages/settings/TicketFieldsPage'
 
 function RequireAuth({ children }: { children: ReactNode }) {
@@ -93,6 +96,9 @@ export default function App() {
         <Route path="settings/fields/new" element={<RequireAdmin><TicketFieldPage /></RequireAdmin>} />
         <Route path="settings/fields/:fieldId" element={<RequireAdmin><TicketFieldPage /></RequireAdmin>} />
         <Route path="settings/company" element={<RequireAdmin><CompanyPage /></RequireAdmin>} />
+        <Route path="settings/office-hours" element={<RequireAdmin><OfficeHoursPage /></RequireAdmin>} />
+        <Route path="settings/sla" element={<RequireAdmin><SlaPoliciesPage /></RequireAdmin>} />
+        <Route path="settings/sla/:policyId" element={<RequireAdmin><SlaPolicyPage /></RequireAdmin>} />
         <Route path="tags" element={<RequireAdmin><TagsPage /></RequireAdmin>} />
         <Route path="settings/ldap" element={<RequireAdmin><LdapPage /></RequireAdmin>} />
         <Route path="settings/usedesk" element={<RequireAdmin><UsedeskImportPage /></RequireAdmin>} />

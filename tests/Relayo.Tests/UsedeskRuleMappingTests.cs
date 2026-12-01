@@ -151,7 +151,7 @@ public class UsedeskRuleMappingTests
         var reply = UsedeskRuleMapping.Rule(Trigger(targets: [new("and", "last_user_commented_at", "datetime_passed", "1d", null)]), Lookups);
         Assert.Equal([new RuleTrigger("no_client_reply", 1440)], reply.Input.Definition.WhenAll);
 
-        Assert.False(UsedeskRuleMapping.Rule(Trigger(targets: [new("and", "published_at", "datetime_more_than", "1d", null)]), Lookups).Complete);
+        Assert.False(UsedeskRuleMapping.Rule(Trigger(targets: [new("and", "published_at", "datetime_less_than", "1d", null)]), Lookups).Complete);
     }
 
     [Fact]

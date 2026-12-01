@@ -172,7 +172,9 @@ export function TicketFieldPage() {
               placeholder={t('fields.allGroups')}
               value={draft.agentGroupIds}
               onChange={(agentGroupIds: string[]) => set({ agentGroupIds })}
-              options={(groups.data ?? []).map((g) => ({ value: g.id, label: g.name }))}
+              options={(groups.data ?? [])
+                .filter((g) => !g.isDeleted || draft.agentGroupIds.includes(g.id))
+                .map((g) => ({ value: g.id, label: g.name }))}
               optionFilterProp="label"
             />
           </Form.Item>

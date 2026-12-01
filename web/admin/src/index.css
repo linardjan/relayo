@@ -1777,3 +1777,119 @@ body,
   padding: 2px 10px;
   font-size: 12px;
 }
+
+/* Теги: как в Usedesk — шапка с числом и сортировкой, плашки в четыре колонки */
+.tags-heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 8px 14px;
+  background: #eff0f1;
+  border-bottom: 1px solid #e8e8e8;
+  font-size: 13px;
+}
+
+.tags-total {
+  color: #a12727;
+}
+
+.tags-toolbar {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 14px 14px 0;
+}
+
+.tags-search {
+  max-width: 360px;
+}
+
+.tags-columns {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 27px;
+  padding: 14px;
+}
+
+.tags-column {
+  min-height: 120px;
+  padding: 18px;
+  border: 1px solid #e8e8e8;
+  border-radius: 4px;
+  overflow: hidden;
+}
+
+.tag-chip {
+  position: relative;
+  display: flex;
+  align-items: center;
+  width: max-content;
+  max-width: 100%;
+  margin: 0 0 5px;
+  border-radius: 3px;
+  background: #eff0f0;
+}
+
+.tag-chip > a {
+  display: flex;
+  min-width: 0;
+  padding: 8px 12px;
+  color: #343b43;
+  line-height: 16px;
+}
+
+.tag-chip > a:hover {
+  color: #1677ff;
+}
+
+.tag-chip-name {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.tag-chip strong {
+  margin-left: 12px;
+  color: #28323e;
+}
+
+/* Значки поверх конца плашки: место под имя не занимают */
+.tag-chip-actions.ant-space {
+  position: absolute;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  display: none;
+  padding: 0 4px;
+  border-radius: 0 3px 3px 0;
+  background: #e3e5e7;
+}
+
+.tag-chip:hover .tag-chip-actions,
+.tag-chip:focus-within .tag-chip-actions {
+  display: inline-flex;
+}
+
+.tags-pagination {
+  padding: 0 14px 14px;
+  text-align: right;
+}
+
+.tags-loading,
+.tags-empty {
+  display: block;
+  padding: 40px 0;
+}
+
+@media (max-width: 1000px) {
+  .tags-columns {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 14px;
+  }
+}
+
+/* Группа, удалённая в Usedesk: перенесена для истории */
+.group-deleted {
+  color: #a1a8b0;
+}

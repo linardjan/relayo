@@ -178,6 +178,8 @@ public sealed class UsedeskImportService(
                 if (name != g.Name.Trim())
                     notes.Add($"Name shortened to {AgentGroup.NameMaxLength} characters");
             }
+            if (problem is null && g.Deleted)
+                notes.Add("Deleted in Usedesk: imported as deleted for the history, not offered for new tickets and agents");
             if (problem is null)
             {
                 if (g.CustomWorkingTime)
@@ -206,9 +208,9 @@ public sealed class UsedeskImportService(
                 // Группы сотрудника: уже перенесённые, ждущие импорта групп и те, что не переносятся (удалённые, демо).
                 var groupIds = new[] { u.GroupId, u.DefaultGroupId }.OfType<int>().Distinct().ToList();
                 string Names(IEnumerable<int> ids) => string.Join(", ", ids.Select(id => usedeskGroup.TryGetValue(id, out var g) ? g.Name : $"#{id}"));
-                var linked = groupIds.Where(linkedGroups.ContainsKey).ToList();
+                var linked = groupIds.Where(id => linkedGroups.ContainsKey(id) && !(usedeskGroup.TryGetValue(id, out var lg) && lg.Deleted)).ToList();
                 var skippedGroups = groupIds.Where(id => !linkedGroups.ContainsKey(id)
-                    && (!usedeskGroup.TryGetValue(id, out var g) || UsedeskMapping.Group(g).Problem is not null)).ToList();
+                    && (!usedeskGroup.TryGetValue(id, out var g) || g.Deleted || UsedeskMapping.Group(g).Problem is not null)).ToList();
                 var pending = groupIds.Except(linked).Except(skippedGroups).ToList();
                 if (linked.Count > 0)
                     notes.Add($"Groups: {Names(linked)}");
@@ -226,7 +228,9 @@ public sealed class UsedeskImportService(
             var (_, problem) = UsedeskMapping.EmailChannel(c, Guid.Empty);
             var details = c.ImapHost is null ? c.IncomingConnection : $"{UsedeskMapping.MailboxAddress(c)} · IMAP {c.ImapHost}:{c.ImapPort} · SMTP {c.SmtpHost}:{c.SmtpPort}";
             return new UsedeskPreviewRow(c.Id, c.Name, details, c.Deleted, Get(emails, c.Id), problem,
-                ["Check the connection on the channel page after the import"]);
+                c.Deleted
+                    ? ["Deleted in Usedesk: imported disabled for the history"]
+                    : ["Check the connection on the channel page after the import"]);
         }).ToList();
 
         var telegramRows = data.Telegram.Select(t =>
@@ -248,8 +252,11 @@ public sealed class UsedeskImportService(
             var notes = new List<string> { "Scan the QR code in Relayo, then unlink the Pact device on the phone" };
             if (p.GroupChats)
                 notes.Add("Group chats are not supported yet");
+            var deleted = p.Deleted || data.Channels.Any(c => c.Id == p.ChannelId && c.Deleted);
+            if (deleted)
+                notes.Insert(0, "Deleted in Usedesk: imported disabled for the history");
             return new UsedeskPreviewRow(p.Id, name, string.Join(" · ", new[] { p.ProviderType, p.AccountName, p.Active ? null : "inactive" }.Where(x => x is not null)),
-                false, p.ChannelId is { } c ? Get(numbers, c) : null,
+                deleted, p.ChannelId is { } c ? Get(numbers, c) : null,
                 p.ChannelId is null ? "No Usedesk channel" : isWhatsApp ? null : $"{p.ProviderType} via Pact is not available in Relayo: history only",
                 notes);
         }).ToList();
@@ -270,7 +277,10 @@ public sealed class UsedeskImportService(
 
         // Правила — по уже перенесённому: сотрудники, группы, каналы и поля, на которые они ссылаются, должны быть в Relayo.
         var fieldLinks = await FieldLinksAsync(ct);
-        var lookups = RuleLookups(users, linkedGroups, emails, bots, numbers, widgets, fieldLinks);
+        var lookups = RuleLookups(users, linkedGroups, emails, bots, numbers, widgets, fieldLinks) with
+        {
+            UsedeskChannels = ChannelRefs(data.Channels),
+        };
         // Теги правил импорт создаёт сам: в предпросмотре недостающие — как будто уже есть.
         var tagIds = (await db.Tags.AsNoTracking().Select(x => new { x.Name, x.Id }).ToListAsync(ct))
             .ToDictionary(x => x.Name, x => x.Id, StringComparer.OrdinalIgnoreCase);
@@ -287,7 +297,7 @@ public sealed class UsedeskImportService(
                 Count(t.Targets.Count, "event"), Count(t.Conditions.Count, "condition"), Count(t.Actions.Count, "action"),
                 t.Enabled ? "enabled in Usedesk" : "disabled in Usedesk", t.Manual ? "manual" : null,
             }.Where(x => x is not null));
-            return new UsedeskPreviewRow(t.Id, mapping.Input.Name, details, false, Get(importedRules, t.Id), null,
+            return new UsedeskPreviewRow(t.Id, mapping.Input.Name, details, t.Deleted, Get(importedRules, t.Id), null,
                 [.. mapping.Notes, .. mapping.Missing.Select(m => "Not imported — " + m)]);
         }).ToList();
 
@@ -312,7 +322,7 @@ public sealed class UsedeskImportService(
                 mapping.Type?.ToString(), mapping.Type == TicketFieldType.List ? Count(mapping.Options.Count, "option") : null,
                 f.Conditions.Count > 0 ? Count(f.Conditions.Count, "display condition") : null,
             }.Where(x => x is not null));
-            return new UsedeskPreviewRow(f.Id, mapping.Name, details, false, Get(fieldLinks.ToDictionary(x => x.Key, x => x.Value.Id), f.Id),
+            return new UsedeskPreviewRow(f.Id, mapping.Name, details, f.Deleted, Get(fieldLinks.ToDictionary(x => x.Key, x => x.Value.Id), f.Id),
                 mapping.Problem, notes);
         }).ToList();
 
@@ -399,13 +409,16 @@ public sealed class UsedeskImportService(
             case UsedeskImportKind.Telegram:
                 foreach (var t in data.Telegram.Where(t => ids.Contains(t.Id)))
                 {
-                    var name = data.Channels.FirstOrDefault(c => c.Id == t.ChannelId)?.Name ?? $"Telegram {t.Id}";
+                    var channel = data.Channels.FirstOrDefault(c => c.Id == t.ChannelId);
+                    var name = channel?.Name ?? $"Telegram {t.Id}";
                     await Run(t.Id, name, async () =>
                     {
                         if (t.ChannelId is not { } channelId || string.IsNullOrWhiteSpace(t.Token))
                             throw new DomainException(ErrorCodes.InvalidInput, "No Usedesk channel or token");
                         await EnsureNewAsync(db.TelegramBots.AnyAsync(x => x.UsedeskChannelId == channelId, ct));
-                        await telegram.ImportDisabledAsync(UsedeskMapping.Clip(name, TelegramBot.NameMaxLength), siteId, t.Token, channelId, ct);
+                        await telegram.ImportDisabledAsync(channel is { Deleted: true }
+                            ? UsedeskMapping.DeletedName(name, TelegramBot.NameMaxLength)
+                            : UsedeskMapping.Clip(name, TelegramBot.NameMaxLength), siteId, t.Token, channelId, ct);
                     });
                 }
                 break;
@@ -420,8 +433,11 @@ public sealed class UsedeskImportService(
                         if (p.ProviderType is { } provider && !provider.Contains("whatsapp", StringComparison.OrdinalIgnoreCase))
                             throw new DomainException(ErrorCodes.InvalidInput, $"{provider} via Pact is not available in Relayo");
                         await EnsureNewAsync(db.WhatsAppChannels.AnyAsync(x => x.UsedeskChannelId == channelId, ct));
+                        // Удалённый в Usedesk номер — выключенным, для истории.
+                        var deleted = p.Deleted || data.Channels.Any(c => c.Id == channelId && c.Deleted);
                         var created = await whatsApp.CreateAsync(new WhatsAppChannelInput(
-                            UsedeskMapping.Clip(name, WhatsAppChannel.NameMaxLength), WhatsAppMode.Gateway, null, siteId, true), ct);
+                            deleted ? UsedeskMapping.DeletedName(name, WhatsAppChannel.NameMaxLength) : UsedeskMapping.Clip(name, WhatsAppChannel.NameMaxLength),
+                            WhatsAppMode.Gateway, null, siteId, !deleted), ct);
                         (await db.WhatsAppChannels.SingleAsync(x => x.Id == created.Id, ct)).LinkUsedeskChannel(channelId);
                         await db.SaveChangesAsync(ct);
                     });
@@ -444,7 +460,11 @@ public sealed class UsedeskImportService(
                         var numberId = mapping.WhatsAppPhone is { } phone
                             ? await db.WhatsAppChannels.Where(c => c.PhoneNumber == phone).Select(c => (Guid?)c.Id).FirstOrDefaultAsync(ct)
                             : null;
-                        var created = await sites.CreateWidgetAsync(siteId, mapping.Input with { TelegramBotId = botId, WhatsAppChannelId = numberId }, ct);
+                        // Виджет удалённого канала не опубликован — на сайтах его нет; пометка в имени.
+                        var input = data.Channels.Any(c => c.Id == channelId && c.Deleted)
+                            ? mapping.Input with { Name = UsedeskMapping.DeletedName(mapping.Input.Name, Site.NameMaxLength) }
+                            : mapping.Input;
+                        var created = await sites.CreateWidgetAsync(siteId, input with { TelegramBotId = botId, WhatsAppChannelId = numberId }, ct);
                         (await db.Widgets.SingleAsync(x => x.Id == created.Id, ct)).LinkUsedeskChannel(channelId);
                         await db.SaveChangesAsync(ct);
                     });
@@ -455,7 +475,11 @@ public sealed class UsedeskImportService(
                 if (data.Rules is null)
                     throw new DomainException(ErrorCodes.InvalidInput, "Rule tables were not found in the Usedesk database");
                 var lookups = await RuleLookupsAsync(ct);
-                lookups = lookups with { FieldTags = UsedeskFieldMapping.FieldTags(data.Fields ?? [], lookups.Fields ?? new Dictionary<int, UsedeskFieldLink>()) };
+                lookups = lookups with
+                {
+                    FieldTags = UsedeskFieldMapping.FieldTags(data.Fields ?? [], lookups.Fields ?? new Dictionary<int, UsedeskFieldLink>()),
+                    UsedeskChannels = ChannelRefs(data.Channels),
+                };
                 // В порядке применения Usedesk: каждое следующее встаёт в конец списка правил Relayo.
                 foreach (var t in data.Rules.Where(t => ids.Contains(t.Id)))
                     await Run(t.Id, t.Name, async () =>
@@ -481,8 +505,8 @@ public sealed class UsedeskImportService(
                         var mapping = UsedeskFieldMapping.Field(f);
                         if (mapping.Type is not { } type)
                             throw new DomainException(ErrorCodes.InvalidInput, mapping.Problem!);
-                        created.Add((f, await fields.ImportAsync(mapping.Name, type, f.Active, f.Hidden, f.Required, f.Api, f.Id,
-                            mapping.Options, ct)));
+                        created.Add((f, await fields.ImportAsync(mapping.Name, type, f.Active && !f.Deleted, f.Hidden || f.Deleted,
+                            f.Required && !f.Deleted, f.Api, f.Id, mapping.Options, ct)));
                     });
                 // Родитель и условия показа ссылаются на другие поля: задаются, когда перенесены все выбранные.
                 var lookups = await RuleLookupsAsync(ct);
@@ -564,6 +588,8 @@ public sealed class UsedeskImportService(
             db.AgentGroups.Add(group);
         }
         group.LinkUsedesk(g.Id);
+        if (g.Deleted)
+            group.MarkDeleted();
         await db.SaveChangesAsync(ct);
     }
 
@@ -576,7 +602,8 @@ public sealed class UsedeskImportService(
         var withGroups = usedeskUsers.Where(u => u.GroupId is not null || u.DefaultGroupId is not null).ToDictionary(u => u.Id);
         if (withGroups.Count == 0)
             return 0;
-        var groups = await db.AgentGroups.AsNoTracking().Where(g => g.UsedeskId != null)
+        // Удалённые в Usedesk группы сотрудникам не добавляются: они перенесены только для истории.
+        var groups = await db.AgentGroups.AsNoTracking().Where(g => g.UsedeskId != null && !g.IsDeleted)
             .ToDictionaryAsync(g => g.UsedeskId!.Value, g => g.Id, ct);
         if (groups.Count == 0)
             return 0;
@@ -661,6 +688,10 @@ public sealed class UsedeskImportService(
                 channels.TryAdd(usedeskId, $"{prefix}:{id}");
         return new UsedeskRuleLookups(users, groups, channels, emails.Keys.ToHashSet(), fields);
     }
+
+    /// <summary>Каналы Usedesk для условий правил: имя, вид, удалён ли.</summary>
+    private static Dictionary<int, UsedeskChannelRef> ChannelRefs(IEnumerable<UsedeskChannel> channels) =>
+        channels.GroupBy(c => c.Id).ToDictionary(g => g.Key, g => new UsedeskChannelRef(g.First().Name, Platform(g.First()), g.First().Deleted));
 
     private static string Count(int n, string what) => n == 1 ? $"1 {what}" : $"{n} {what}s";
 

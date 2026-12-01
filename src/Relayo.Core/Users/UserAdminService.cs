@@ -39,7 +39,7 @@ public sealed record NewUserInput(string Login, string FullName, UserRole Role, 
 public sealed record UserUpdateInput(string FullName, string? Alias, UserRole Role, bool IsBlocked,
     UserProfileInput? Profile = null, string? Password = null);
 
-public sealed record AgentGroupView(Guid Id, string Name, int MemberCount);
+public sealed record AgentGroupView(Guid Id, string Name, int MemberCount, bool IsDeleted = false);
 
 /// <summary>Управление сотрудниками (раздел «Настройки», только администратор).</summary>
 public sealed class UserAdminService(RelayoDbContext db, IPasswordHasher<User> hasher, TimeProvider time)
@@ -171,7 +171,7 @@ public sealed class UserAdminService(RelayoDbContext db, IPasswordHasher<User> h
     {
         var groups = await db.AgentGroups.AsNoTracking().OrderBy(g => g.Name).ToListAsync(ct);
         var memberships = await db.Users.AsNoTracking().Select(u => u.GroupIds).ToListAsync(ct);
-        return groups.Select(g => new AgentGroupView(g.Id, g.Name, memberships.Count(ids => ids.Contains(g.Id)))).ToList();
+        return groups.Select(g => new AgentGroupView(g.Id, g.Name, memberships.Count(ids => ids.Contains(g.Id)), g.IsDeleted)).ToList();
     }
 
     public async Task<AgentGroupView> CreateGroupAsync(string name, CancellationToken ct)

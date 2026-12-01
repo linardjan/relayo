@@ -39,6 +39,7 @@ internal sealed class AgentGroupConfiguration : IEntityTypeConfiguration<AgentGr
         b.Property(g => g.Name).HasMaxLength(AgentGroup.NameMaxLength);
         b.HasIndex(g => g.Name).IsUnique();
         b.HasIndex(g => g.UsedeskId).IsUnique().HasFilter("usedesk_id IS NOT NULL");
+        b.Property(g => g.IsDeleted).HasDefaultValue(false);
     }
 }
 
@@ -51,6 +52,7 @@ internal sealed class CompanySettingsConfiguration : IEntityTypeConfiguration<Co
         // Одна запись на всю систему.
         b.ToTable(t => t.HasCheckConstraint("ck_company_settings_singleton", $"id = {Company.CompanySettings.SingletonId}"));
         b.Property(s => s.TimeZone).HasMaxLength(Company.CompanySettings.TimeZoneMaxLength);
+        b.Property(s => s.WorkingHours).HasConversion(JsonValue<List<Company.WorkingDay>>.Converter, JsonValue<List<Company.WorkingDay>>.Comparer);
     }
 }
 

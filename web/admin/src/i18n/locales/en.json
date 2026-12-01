@@ -100,6 +100,7 @@
   "ticket": {
     "status": {
       "New": "New",
+      "Opened": "Opened",
       "InProgress": "In progress",
       "WaitingClient": "Waiting for client",
       "Closed": "Closed"
@@ -177,7 +178,12 @@
     "deleteConfirm": "Delete the tag? It will be removed from {{count}} requests",
     "name": "Tag",
     "tickets": "Requests",
-    "empty": "No tags yet. Agents add them in a request, rules add and check them"
+    "empty": "No tags yet. Agents add them in a request, rules add and check them",
+    "notFound": "No tags found",
+    "total": "Total tags",
+    "sortBy": "Sort by:",
+    "sortName": "ABC",
+    "sortCount": "123"
   },
   "client": {
     "verified": "clientId verified",
@@ -754,7 +760,12 @@
       "ticket_field_changed": "Custom field changed",
       "priority_changed": "Priority changed",
       "reminder_fired": "Ticket reopened by reminder",
-      "tags_changed": "Tags changed"
+      "tags_changed": "Tags changed",
+      "note_added": "Agent added an internal note",
+      "no_ticket_update": "Ticket not changed for",
+      "ticket_age": "Time since the ticket was created",
+      "sla_due_soon": "SLA deadline in",
+      "sla_breached": "SLA breached for"
     },
     "fields": {
       "channel_type": "Channel type",
@@ -769,7 +780,15 @@
       "ticket_field": "Custom field",
       "priority": "Ticket priority",
       "has_reminder": "Ticket has a reminder",
-      "tag": "Tag"
+      "tag": "Tag",
+      "tag_name": "Tag name",
+      "last_message_from": "Last message from",
+      "sla_policy": "SLA policy"
+    },
+    "authors": {
+      "client": "Client",
+      "operator": "Agent",
+      "rule": "Rule (auto-reply)"
     },
     "operators": {
       "eq": "Equals",
@@ -796,7 +815,8 @@
       "set_reminder": "Set a reminder",
       "clear_reminder": "Remove the reminder",
       "add_tag": "Add tag",
-      "remove_tag": "Remove tag"
+      "remove_tag": "Remove tag",
+      "set_sla_policy": "Change SLA policy"
     },
     "downloadLog": "Execution log, last 7 days (CSV)",
     "anyField": "Any field",
@@ -856,6 +876,7 @@
     "goOffline": "Set offline",
     "notFound": "No agents found",
     "groupName": "Group name",
+    "deletedGroupHelp": "Deleted in Usedesk: kept for old tickets and rules, not offered for new ones",
     "memberCount": "Agents",
     "noGroups": "No groups yet",
     "groupPlaceholder": "e.g. Payments support",
@@ -891,10 +912,12 @@
       "new": "New requests",
       "mine": "My requests",
       "unassigned": "Without assignee",
+      "opened": "Opened",
       "inProgress": "In progress",
       "waiting": "Waiting for the client",
       "closed": "Closed",
-      "all": "All requests"
+      "all": "All requests",
+      "slaBreached": "SLA breached"
     },
     "saveFilter": "Save current filter",
     "filters": {
@@ -1026,5 +1049,64 @@
     "general": "General",
     "timeZone": "Time zone",
     "timeZoneHelp": "Rules use it for reminders “at 09:00”; later — for office hours and SLA."
+  },
+  "sla": {
+    "description": "Service Level Agreement: the time in which agents answer and solve requests. Set the targets by request priority — Low, Medium, Urgent or Extreme. The priority usually depends on the topic or the client: set it with rules. Rules also choose the policy of a request; requests without one follow the default policy.",
+    "create": "Create policy",
+    "edit": "Edit",
+    "defaultPolicy": "Default policy",
+    "otherPolicies": "Policies",
+    "noDefault": "No default policy: SLA is not counted for requests without a policy set by a rule",
+    "noPolicies": "No other policies yet",
+    "disabled": "Disabled",
+    "default": "default",
+    "name": "Name",
+    "enabled": "Enabled",
+    "isDefault": "Default policy",
+    "useWorkingHours": "Count only office hours",
+    "countNotes": "Count internal notes as replies",
+    "byAssignee": "Count by the assignee (results go to the assignee, not to the author of the reply)",
+    "time": "Time",
+    "badTime": "Use times like 15m, 1h 30m or 2d",
+    "timeHelp": "Time: 15m, 1h 30m, 2d (or a number of minutes). Empty — the metric is not measured for this priority.",
+    "delete": "Delete",
+    "deleteConfirm": "Delete the SLA policy? Requests keep their history.",
+    "metric": {
+      "FirstReply": "First reply time",
+      "NextReply": "Next reply time",
+      "Resolution": "Resolution time"
+    },
+    "metricShort": {
+      "FirstReply": "First reply",
+      "NextReply": "Next reply",
+      "Resolution": "Resolution"
+    },
+    "metricHelp": {
+      "FirstReply": "From the first client message to the first agent reply. Replies of rules and bots do not count.",
+      "NextReply": "From the first client message without an answer to the next agent reply.",
+      "Resolution": "From the creation or reopening of the request to its closing. While the request waits for the client or is in progress, SLA is paused."
+    },
+    "paused": "paused",
+    "pausedHelp": "The request waits for the client or is in progress: the deadline moves by the time of the pause",
+    "left": "{{time}} left",
+    "overdue": "overdue {{time}}",
+    "due": "due",
+    "none": "No SLA policy",
+    "nothingDue": "Nothing is due",
+    "breached": "breached"
+  },
+  "officeHours": {
+    "monday": "Monday",
+    "tuesday": "Tuesday",
+    "wednesday": "Wednesday",
+    "thursday": "Thursday",
+    "friday": "Friday",
+    "saturday": "Saturday",
+    "sunday": "Sunday",
+    "start": "start",
+    "end": "end",
+    "break": "Break",
+    "breakStart": "break start",
+    "breakEnd": "break end"
   }
 }

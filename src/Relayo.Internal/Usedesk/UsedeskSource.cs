@@ -43,7 +43,8 @@ public sealed record UsedeskChannel(
 public sealed record UsedeskTelegram(int Id, int? ChannelId, string? Token);
 
 /// <summary>Подключение Pact (pact_settings): через него в Usedesk работал WhatsApp.</summary>
-public sealed record UsedeskPact(int Id, int? ChannelId, string? ProviderType, string? AccountName, bool Active, bool GroupChats);
+public sealed record UsedeskPact(int Id, int? ChannelId, string? ProviderType, string? AccountName, bool Active, bool GroupChats,
+    bool Deleted = false);
 
 public sealed record UsedeskWidget(
     int Id,
@@ -85,7 +86,8 @@ public sealed record UsedeskTrigger(
     bool TimeBased,
     IReadOnlyList<UsedeskTriggerTarget> Targets,
     IReadOnlyList<UsedeskTriggerCondition> Conditions,
-    IReadOnlyList<UsedeskTriggerAction> Actions);
+    IReadOnlyList<UsedeskTriggerAction> Actions,
+    bool Deleted = false);
 
 /// <summary>Событие правила (trigger_targets): что произошло и «было» → «стало».</summary>
 public sealed record UsedeskTriggerTarget(string Boolean, string Target, string? Condition, string? Value, string? NewValue);
@@ -97,7 +99,7 @@ public sealed record UsedeskTriggerCondition(string Boolean, string Target, stri
 public sealed record UsedeskTriggerAction(int Id, string Action, string? Value, string? PostBody);
 
 /// <summary>Вариант списка доп. поля (ticket_field_options), без удалённых.</summary>
-public sealed record UsedeskFieldOption(int Id, string? Value, int Order, bool Hidden);
+public sealed record UsedeskFieldOption(int Id, string? Value, int Order, bool Hidden, bool Deleted = false);
 
 /// <summary>Условие показа доп. поля (ticket_field_conditions): устроено как условие правила.</summary>
 public sealed record UsedeskFieldCondition(string Boolean, string Target, string? Condition, string? Value);
@@ -119,7 +121,8 @@ public sealed record UsedeskField(
     bool Api,
     int Sort,
     IReadOnlyList<UsedeskFieldOption> Options,
-    IReadOnlyList<UsedeskFieldCondition> Conditions);
+    IReadOnlyList<UsedeskFieldCondition> Conditions,
+    bool Deleted = false);
 
 /// <summary>Всё, что импорт настроек читает из Usedesk: записей немного, читаются разом.</summary>
 /// <param name="Rules">null — таблиц правил в базе нет.</param>
@@ -231,10 +234,10 @@ public sealed class UsedeskSource
                 int.TryParse(Str(r, "channel_id"), out var channelId) ? channelId : null, Str(r, "token")), ct);
 
         var pact = await ListAsync(db, """
-            SELECT id, channel_id, provider_type, account_name, is_active, group_chats
-            FROM pact_settings WHERE company_id = @company AND deleted_at IS NULL ORDER BY id
+            SELECT id, channel_id, provider_type, account_name, is_active, group_chats, deleted_at IS NOT NULL AS deleted
+            FROM pact_settings WHERE company_id = @company ORDER BY id
             """, company, r => new UsedeskPact(Int(r, "id"), IntOrNull(r, "channel_id"), Str(r, "provider_type"),
-            Str(r, "account_name"), Bool(r, "is_active"), Bool(r, "group_chats")), ct);
+            Str(r, "account_name"), Bool(r, "is_active"), Bool(r, "group_chats"), Bool(r, "deleted")), ct);
 
         var widgets = await ListAsync(db, """
             SELECT id, company_email_channel_id, name, title, color, attachment, z_index, language, badge_text, badge_text_color,
@@ -261,7 +264,8 @@ public sealed class UsedeskSource
     }
 
     /// <summary>
-    /// Доп. поля нашей компании, кроме удалённых, в порядке карточки (sort, затем id); варианты — без удалённых.
+    /// Доп. поля нашей компании в порядке карточки (sort, затем id), с удалёнными полями и вариантами: на них ссылаются
+    /// старые тикеты и правила, переносятся помеченными.
     /// null — таблиц доп. полей в базе нет.
     /// </summary>
     private static async Task<List<UsedeskField>?> ReadFieldsAsync(MySqlConnection db, int company, CancellationToken ct)
@@ -269,31 +273,31 @@ public sealed class UsedeskSource
         try
         {
             var fields = await ListAsync(db, """
-                SELECT id, name, ticket_field_type_id, parent_field_id, required, active, hidden, add_tag, mask, api, sort
-                FROM ticket_fields WHERE company_id = @company AND deleted = 0 ORDER BY sort, id
+                SELECT id, name, ticket_field_type_id, parent_field_id, required, active, hidden, add_tag, mask, api, sort, deleted
+                FROM ticket_fields WHERE company_id = @company ORDER BY sort, id
                 """, company, r => (Id: Int(r, "id"), Name: Str(r, "name") ?? "", Type: Int(r, "ticket_field_type_id"),
                 Parent: IntOrNull(r, "parent_field_id") is > 0 and var p ? p : (int?)null, Required: Bool(r, "required"),
                 Active: Bool(r, "active"), Hidden: Bool(r, "hidden"), AddTag: Bool(r, "add_tag"), Mask: Str(r, "mask"),
-                Api: Bool(r, "api"), Sort: Int(r, "sort")), ct);
+                Api: Bool(r, "api"), Sort: Int(r, "sort"), Deleted: Bool(r, "deleted")), ct);
 
             // `order` и `condition` — зарезервированные слова MySQL: в обратных кавычках.
             var options = (await ListAsync(db, """
-                SELECT o.id, o.ticket_field_id, o.value, o.`order`, o.hidden
+                SELECT o.id, o.ticket_field_id, o.value, o.`order`, o.hidden, o.deleted_at IS NOT NULL AS deleted
                 FROM ticket_field_options o JOIN ticket_fields f ON f.id = o.ticket_field_id
-                WHERE f.company_id = @company AND f.deleted = 0 AND o.deleted_at IS NULL ORDER BY o.`order`, o.id
+                WHERE f.company_id = @company ORDER BY o.`order`, o.id
                 """, company, r => (Field: Int(r, "ticket_field_id"), Item: new UsedeskFieldOption(Int(r, "id"), Str(r, "value"),
-                Int(r, "order"), Bool(r, "hidden"))), ct))
+                Int(r, "order"), Bool(r, "hidden"), Bool(r, "deleted"))), ct))
                 .ToLookup(x => x.Field, x => x.Item);
             var conditions = (await ListAsync(db, """
                 SELECT c.ticket_field_id, c.`boolean`, c.target, c.`condition`, c.value
                 FROM ticket_field_conditions c JOIN ticket_fields f ON f.id = c.ticket_field_id
-                WHERE f.company_id = @company AND f.deleted = 0 ORDER BY c.id
+                WHERE f.company_id = @company ORDER BY c.id
                 """, company, r => (Field: Int(r, "ticket_field_id"), Item: new UsedeskFieldCondition(Str(r, "boolean") ?? "and",
                 Str(r, "target") ?? "", Str(r, "condition"), Str(r, "value"))), ct))
                 .ToLookup(x => x.Field, x => x.Item);
 
             return fields.Select(f => new UsedeskField(f.Id, f.Name, f.Type, f.Parent, f.Required, f.Active, f.Hidden, f.AddTag,
-                f.Mask, f.Api, f.Sort, options[f.Id].ToList(), conditions[f.Id].ToList())).ToList();
+                f.Mask, f.Api, f.Sort, options[f.Id].ToList(), conditions[f.Id].ToList(), f.Deleted)).ToList();
         }
         catch (MySqlException ex) when (ex.Number == TableNotFound)
         {
@@ -302,7 +306,7 @@ public sealed class UsedeskSource
     }
 
     /// <summary>
-    /// Правила нашей компании, кроме удалённых, в порядке применения: position, затем id (у Usedesk бывают одинаковые).
+    /// Правила нашей компании, с удалёнными (переносятся выключенными), в порядке применения: position, затем id (у Usedesk бывают одинаковые).
     /// null — таблиц правил в базе нет.
     /// </summary>
     private static async Task<List<UsedeskTrigger>?> ReadRulesAsync(MySqlConnection db, int company, CancellationToken ct)
@@ -310,38 +314,39 @@ public sealed class UsedeskSource
         try
         {
             var triggers = await ListAsync(db, """
-                SELECT id, name, description, enabled, manual_starting, position, use_word_forms, ignore_html, is_time_based
-                FROM triggers WHERE company_id = @company AND deleted = 0 ORDER BY position, id
+                SELECT id, name, description, enabled, manual_starting, position, use_word_forms, ignore_html, is_time_based, deleted
+                FROM triggers WHERE company_id = @company ORDER BY deleted, position, id
                 """, company, r => (Id: Int(r, "id"), Name: Str(r, "name") ?? "", Description: Str(r, "description"),
                 Enabled: Bool(r, "enabled"), Manual: Bool(r, "manual_starting"), Position: Int(r, "position"),
-                WordForms: Bool(r, "use_word_forms"), IgnoreHtml: Bool(r, "ignore_html"), TimeBased: Bool(r, "is_time_based")), ct);
+                WordForms: Bool(r, "use_word_forms"), IgnoreHtml: Bool(r, "ignore_html"), TimeBased: Bool(r, "is_time_based"),
+                Deleted: Bool(r, "deleted")), ct);
 
             // `condition` — зарезервированное слово MySQL: в обратных кавычках.
             var targets = (await ListAsync(db, """
                 SELECT e.trigger_id, e.`boolean`, e.target, e.`condition`, e.value, e.new_value
                 FROM trigger_targets e JOIN triggers t ON t.id = e.trigger_id
-                WHERE t.company_id = @company AND t.deleted = 0 ORDER BY e.id
+                WHERE t.company_id = @company ORDER BY e.id
                 """, company, r => (Rule: Int(r, "trigger_id"), Item: new UsedeskTriggerTarget(Str(r, "boolean") ?? "and",
                 Str(r, "target") ?? "", Str(r, "condition"), Str(r, "value"), Str(r, "new_value"))), ct))
                 .ToLookup(x => x.Rule, x => x.Item);
             var conditions = (await ListAsync(db, """
                 SELECT c.trigger_id, c.`boolean`, c.target, c.target_subtype, c.`condition`, c.value
                 FROM trigger_conditions c JOIN triggers t ON t.id = c.trigger_id
-                WHERE t.company_id = @company AND t.deleted = 0 ORDER BY c.id
+                WHERE t.company_id = @company ORDER BY c.id
                 """, company, r => (Rule: Int(r, "trigger_id"), Item: new UsedeskTriggerCondition(Str(r, "boolean") ?? "and",
                 Str(r, "target") ?? "", Str(r, "target_subtype"), Str(r, "condition"), Str(r, "value"))), ct))
                 .ToLookup(x => x.Rule, x => x.Item);
             var actions = (await ListAsync(db, """
                 SELECT a.id, a.trigger_id, a.action, a.value, a.post_body
                 FROM trigger_actions a JOIN triggers t ON t.id = a.trigger_id
-                WHERE t.company_id = @company AND t.deleted = 0 ORDER BY a.id
+                WHERE t.company_id = @company ORDER BY a.id
                 """, company, r => (Rule: Int(r, "trigger_id"), Item: new UsedeskTriggerAction(Int(r, "id"), Str(r, "action") ?? "",
                 Str(r, "value"), Str(r, "post_body"))), ct))
                 .ToLookup(x => x.Rule, x => x.Item);
 
             return triggers.Select(t => new UsedeskTrigger(t.Id, t.Name, t.Description, t.Enabled, t.Manual, t.Position,
                 t.WordForms, t.IgnoreHtml, t.TimeBased, targets[t.Id].ToList(), conditions[t.Id].ToList(),
-                actions[t.Id].ToList())).ToList();
+                actions[t.Id].ToList(), t.Deleted)).ToList();
         }
         catch (MySqlException ex) when (ex.Number == TableNotFound)
         {

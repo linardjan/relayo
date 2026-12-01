@@ -108,7 +108,10 @@ export function AgentPage() {
 
   const fromAd = agent?.source === 'ActiveDirectory'
   const adHint = fromAd ? t('users.fromAd') : undefined
-  const groupOptions = (groups.data ?? []).map((g) => ({ key: g.id, title: g.name }))
+  // Удалённые в Usedesk группы не предлагаются; уже назначенные остаются видны.
+  const groupOptions = (groups.data ?? [])
+    .filter((g) => !g.isDeleted || groupIds.includes(g.id))
+    .map((g) => ({ key: g.id, title: g.name }))
 
   return (
     <Page crumbs={crumbs}>

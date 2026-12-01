@@ -63,7 +63,7 @@ export function InboxStateProvider({ children }: { children: ReactNode }) {
   const isUnread = useCallback(
     (t: TicketSummary) =>
       // Клиент ждёт ответа (последним написал он) и оператор этого ещё не видел.
-      (t.status === 'New' || t.status === 'InProgress') &&
+      (t.status === 'New' || t.status === 'Opened' || t.status === 'InProgress') &&
       t.id !== openTicketId &&
       seen !== null &&
       !(seen[t.id] && seen[t.id]! >= t.lastMessageAt),
@@ -85,7 +85,7 @@ export function InboxStateProvider({ children }: { children: ReactNode }) {
   const sound = useRef({ muted, openTicketId, relevant })
   sound.current = { muted, openTicketId, relevant }
   useOperatorHub((previous, next) => {
-    const fromClient = (next.status === 'New' || next.status === 'InProgress') && (!previous || next.lastMessageAt > previous.lastMessageAt)
+    const fromClient = (next.status === 'New' || next.status === 'Opened' || next.status === 'InProgress') && (!previous || next.lastMessageAt > previous.lastMessageAt)
     const { muted, openTicketId, relevant } = sound.current
     if (fromClient && !muted && next.id !== openTicketId && relevant(next)) playChime()
   })

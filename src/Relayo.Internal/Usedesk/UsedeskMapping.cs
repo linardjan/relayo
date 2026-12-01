@@ -24,15 +24,24 @@ public static partial class UsedeskMapping
         _ => null,
     };
 
-    /// <summary>Группа сотрудников: имя в Relayo (до 100 символов) или почему не переносится (docs/usedesk-migration.md, 2.11).</summary>
+    /// <summary>Пометка в имени удалённых в Usedesk записей: их переносят для истории (старые тикеты, правила).</summary>
+    public const string DeletedSuffix = " (deleted)";
+
+    /// <summary>Имя удалённой записи: «Имя (deleted)», не длиннее <paramref name="max"/>.</summary>
+    public static string DeletedName(string name, int max) => Clip(name, max - DeletedSuffix.Length) + DeletedSuffix;
+
+    /// <summary>
+    /// Группа сотрудников: имя в Relayo (до 100 символов) или почему не переносится (docs/usedesk-migration.md, 2.11).
+    /// Удалённая — с пометкой в имени, для истории.
+    /// </summary>
     public static (string? Name, string? Problem) Group(UsedeskGroup g)
     {
-        if (g.Deleted)
-            return (null, "Deleted in Usedesk: not imported");
         if (g.Demo)
             return (null, "Demo group: not imported");
         var name = Clip(g.Name, AgentGroup.NameMaxLength);
-        return name.Length == 0 ? (null, "The group has no name") : (name, null);
+        if (name.Length == 0)
+            return (null, "The group has no name");
+        return (g.Deleted ? DeletedName(name, AgentGroup.NameMaxLength) : name, null);
     }
 
     /// <summary>
@@ -104,10 +113,12 @@ public static partial class UsedeskMapping
         var imapSecurity = Security(c.ImapEncrypted, c.Unencrypted);
         var smtpSecurity = Security(c.SmtpEncrypted, c.Unencrypted);
         var smtpAddress = new[] { c.FromEmail, c.SmtpUsername, address }.First(v => v is not null && v.Contains('@'))!.Trim();
+        var name = Clip(c.Name, Core.Channels.EmailChannel.NameMaxLength) is { Length: > 0 } n ? n : address;
         return (new EmailChannelInput(
-            Clip(c.Name, Core.Channels.EmailChannel.NameMaxLength) is { Length: > 0 } name ? name : address,
+            // Удалённый в Usedesk ящик — выключенным, для истории: Relayo не будет забирать из него почту.
+            c.Deleted ? DeletedName(name, Core.Channels.EmailChannel.NameMaxLength) : name,
             siteId,
-            IsEnabled: true,
+            IsEnabled: !c.Deleted,
             ForwardCreatesTicket: false,
             c.Quotes ? EmailQuoting.SendToClient : EmailQuoting.DoNotSend,
             new MailServerInput(address, c.ImapHost.Trim(), c.ImapPort ?? (imapSecurity == MailSecurity.Ssl ? 993 : 143), imapSecurity,
