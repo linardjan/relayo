@@ -60,6 +60,7 @@ export function RequestsPage() {
   const filter: TicketFilter = {
     statuses: params.get('status')?.split(',').filter(Boolean) as TicketStatus[] | undefined,
     priorities: params.get('priority')?.split(',').filter(Boolean) as TicketPriority[] | undefined,
+    tags: params.get('tag')?.split(',').filter(Boolean),
     channel: (params.get('channel') as Channel) || undefined,
     assignee: params.get('assignee') ?? undefined,
     groupId: params.get('groupId') ?? undefined,
@@ -97,6 +98,7 @@ export function RequestsPage() {
   const agents = useQuery({ queryKey: ['agents'], queryFn: ticketsApi.agents, staleTime: 60_000 })
   const groups = useQuery({ queryKey: ['ticket-groups'], queryFn: ticketsApi.groups, staleTime: 60_000 })
   const sites = useQuery({ queryKey: ['clientSites'], queryFn: clientsApi.sites, staleTime: 60_000 })
+  const tags = useQuery({ queryKey: ['tags', 'choices'], queryFn: ticketsApi.tags, staleTime: 60_000 })
 
   // Порядок для «‹ ›» на странице запроса.
   useEffect(() => {
@@ -243,7 +245,21 @@ export function RequestsPage() {
               style={{ minWidth: 120 }}
               popupMatchSelectWidth={false}
             />
-            {(['type', 'tags', 'sla', 'company'] as const).map((key) => (
+            <Select
+              allowClear
+              showSearch
+              mode="multiple"
+              maxTagCount="responsive"
+              variant="borderless"
+              placeholder={t('requests.filters.tags')}
+              value={filter.tags ?? []}
+              onChange={(v: string[]) => set({ tag: v.length ? v.join(',') : undefined, view: undefined })}
+              options={tags.data?.map((tag) => ({ value: tag.id, label: tag.name }))}
+              optionFilterProp="label"
+              style={{ minWidth: 120 }}
+              popupMatchSelectWidth={false}
+            />
+            {(['type', 'sla', 'company'] as const).map((key) => (
               <Tooltip key={key} title={t('common.comingSoon')}>
                 <Select disabled variant="borderless" placeholder={t(`requests.filters.${key}`)} popupMatchSelectWidth={false} />
               </Tooltip>
@@ -317,6 +333,11 @@ export function RequestsPage() {
                           {formatDateTime(r.reminderAt)}
                         </Tag>
                       )}
+                      {r.tags?.map((tag) => (
+                        <Tag key={tag.id} color="blue">
+                          {tag.name}
+                        </Tag>
+                      ))}
                       {r.source === 'Usedesk' && <Tag color="purple">Usedesk</Tag>}
                     </div>
                   </div>

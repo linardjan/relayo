@@ -5,6 +5,7 @@ using Relayo.Core;
 using Relayo.Core.Conversations;
 using Relayo.Core.Fields;
 using Relayo.Core.Files;
+using Relayo.Core.Tags;
 using Relayo.Internal.Automation;
 using Relayo.Internal.Channels.Telegram;
 using Relayo.Internal.Channels.WhatsApp;
@@ -31,6 +32,9 @@ public sealed record SetReminderRequest(DateTimeOffset? At);
 /// <param name="Value">id варианта, текст или «true» / «false» у флажка; пусто — стереть.</param>
 public sealed record SetFieldValueRequest(string? Value);
 
+/// <param name="Tags">Имена тегов тикета целиком; новых имён теги создаются.</param>
+public sealed record SetTagsRequest(IReadOnlyList<string>? Tags);
+
 /// <param name="UserId">Кому назначить; null — вернуть в очередь.</param>
 public sealed record SetAssigneeRequest(Guid? UserId);
 
@@ -47,9 +51,12 @@ internal static class TicketEndpoints
         tickets.MapGet("/search", (TicketService service, ClaimsPrincipal user, [FromQuery] TicketStatus[]? status,
                 Channel? channel, string? assignee, Guid? groupId, Guid? siteId, Guid? clientId, string? search,
                 DateTimeOffset? createdFrom, DateTimeOffset? createdTo, DateTimeOffset? updatedFrom, DateTimeOffset? updatedTo,
-                [FromQuery] TicketPriority[]? priority, int? page, int? pageSize, CancellationToken ct) =>
+                [FromQuery] TicketPriority[]? priority, [FromQuery] Guid[]? tag, int? page, int? pageSize, CancellationToken ct) =>
             service.SearchAsync(new TicketFilter(status, channel, assignee, groupId, siteId, clientId, search, createdFrom,
-                createdTo, updatedFrom, updatedTo, priority), UserId(user), page ?? 1, pageSize ?? 25, ct));
+                createdTo, updatedFrom, updatedTo, priority, tag), UserId(user), page ?? 1, pageSize ?? 25, ct));
+
+        // Все теги: для выбора в карточке, фильтре и правилах.
+        tickets.MapGet("/tags", (TagService tags, CancellationToken ct) => tags.ChoicesAsync(ct));
 
         tickets.MapGet("/agents", (TicketService service, CancellationToken ct) => service.ListAgentsAsync(ct));
 
@@ -142,6 +149,19 @@ internal static class TicketEndpoints
                 await automation.FieldChangedAsync(id, fieldId);
             }
             return await fields.CardAsync(id, UserId(user), ct);
+        });
+
+        tickets.MapPut("/{id:guid}/tags", async (Guid id, SetTagsRequest request, TagService tags, TicketService service,
+            OperatorNotifier operators, AutomationEvents automation, CancellationToken ct) =>
+        {
+            var changed = await tags.SetTicketTagsAsync(id, request.Tags, ct);
+            var summary = await service.GetSummaryAsync(id, ct);
+            if (changed)
+            {
+                await operators.TicketChangedAsync(summary);
+                await automation.TagsChangedAsync(id);
+            }
+            return summary;
         });
 
         tickets.MapPut("/{id:guid}/subject", async (Guid id, SetSubjectRequest request, TicketService service,

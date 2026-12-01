@@ -155,6 +155,7 @@
       "Extreme": "Extreme"
     },
     "reminder": "Reminder",
+    "addTags": "Add tags",
     "reminderSet": "Remind",
     "reminderHelp": "When the time comes, a request waiting for the client returns to work. Time is shown in your time zone.",
     "reminderQuick": "Remind…",
@@ -166,6 +167,16 @@
     },
     "reminderPick": "Pick date and time",
     "reminderClear": "Remove reminder"
+  },
+  "tags": {
+    "search": "Search tags",
+    "create": "Create tag",
+    "rename": "Rename tag",
+    "delete": "Delete tag",
+    "deleteConfirm": "Delete the tag? It will be removed from {{count}} requests",
+    "name": "Tag",
+    "tickets": "Requests",
+    "empty": "No tags yet. Agents add them in a request, rules add and check them"
   },
   "client": {
     "verified": "clientId verified",
@@ -697,7 +708,7 @@
     "empty": "No rules yet. Create the first one.",
     "manualTag": "manual",
     "dragHint": "Drag to change the order: rules apply from top to bottom",
-    "engineNote": "Rules apply from top to bottom on every event. Changes made by a rule (status, assignee, priority, custom field) trigger the other rules; each rule runs at most once per event. Auto-replies: at most 3 per ticket per hour. Distribution assigns only agents who are online; if nobody is online, the ticket stays in the queue. The “Message out of office hours” event will work once office hours are set up.",
+    "engineNote": "Rules apply from top to bottom on every event. Changes made by a rule (status, assignee, priority, custom field, tags) trigger the other rules; each rule runs at most once per event. Auto-replies: at most 3 per ticket per hour. Distribution assigns only agents who are online; if nobody is online, the ticket stays in the queue. The “Message out of office hours” event will work once office hours are set up.",
     "new": "New rule",
     "edit": "Edit rule",
     "notFound": "Rule not found",
@@ -741,7 +752,8 @@
       "no_client_reply": "No client reply for",
       "ticket_field_changed": "Custom field changed",
       "priority_changed": "Priority changed",
-      "reminder_fired": "Ticket reopened by reminder"
+      "reminder_fired": "Ticket reopened by reminder",
+      "tags_changed": "Tags changed"
     },
     "fields": {
       "channel_type": "Channel type",
@@ -755,7 +767,8 @@
       "group": "Ticket group",
       "ticket_field": "Custom field",
       "priority": "Ticket priority",
-      "has_reminder": "Ticket has a reminder"
+      "has_reminder": "Ticket has a reminder",
+      "tag": "Tag"
     },
     "operators": {
       "eq": "Equals",
@@ -780,7 +793,9 @@
       "http_request": "Send an HTTP request",
       "set_priority": "Change priority",
       "set_reminder": "Set a reminder",
-      "clear_reminder": "Remove the reminder"
+      "clear_reminder": "Remove the reminder",
+      "add_tag": "Add tag",
+      "remove_tag": "Remove tag"
     },
     "downloadLog": "Execution log, last 7 days (CSV)",
     "anyField": "Any field",
@@ -792,6 +807,8 @@
     "subjectPlaceholder": "Ticket subject",
     "subjectHelp": "Up to 255 characters. Variables: {client.name}, {operator.alias}, {ticket.number}.",
     "chooseAgents": "Groups and agents",
+    "chooseTag": "Choose or type a tag",
+    "createTag": "Create tag “{{name}}”",
     "agentGroups": "Agent groups",
     "agents": "Agents",
     "httpHeaders": "Headers",

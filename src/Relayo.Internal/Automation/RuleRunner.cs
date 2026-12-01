@@ -45,6 +45,10 @@ public sealed class AutomationEvents(IMessageBus bus)
     public ValueTask ScheduleReminderAsync(Guid ticketId, DateTimeOffset at) =>
         bus.ScheduleAsync(new TicketReminderDue(ticketId, at), at);
 
+    /// <summary>Сотрудник поменял теги тикета.</summary>
+    public ValueTask TagsChangedAsync(Guid ticketId) =>
+        bus.PublishAsync(new RuleEventOccurred(ticketId, RuleCatalog.TagsChanged));
+
     /// <summary>Сотрудник поменял доп. поле. Изменения от правил движок разбирает сам, внутри запуска (цепочка).</summary>
     public ValueTask FieldChangedAsync(Guid ticketId, Guid fieldId) =>
         bus.PublishAsync(new RuleEventOccurred(ticketId, RuleCatalog.FieldChanged, FieldId: fieldId));

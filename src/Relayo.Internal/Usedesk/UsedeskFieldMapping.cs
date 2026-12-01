@@ -15,6 +15,40 @@ public sealed record FieldMapping(string Name, TicketFieldType? Type, string? Pr
 /// </summary>
 public static class UsedeskFieldMapping
 {
+    /// <summary>
+    /// Теги, которые в Usedesk ставят списки с add_tag: «Поле:вариант» и имя варианта → поле и вариант в Relayo
+    /// (null — поле ещё не перенесено).
+    /// Одно имя у вариантов разных полей — берётся первое.
+    /// </summary>
+    public static IReadOnlyDictionary<string, UsedeskFieldTag> FieldTags(IEnumerable<UsedeskField> fields,
+        IReadOnlyDictionary<int, UsedeskFieldLink> links)
+    {
+        var result = new Dictionary<string, UsedeskFieldTag>(StringComparer.OrdinalIgnoreCase);
+        foreach (var f in fields.Where(f => f.AddTag && f.TypeId is 2 or 4))
+        {
+            var link = links.GetValueOrDefault(f.Id);
+            var fieldName = string.Join(' ', f.Name.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries));
+            foreach (var o in f.Options)
+            {
+                var name = string.Join(' ', (o.Value ?? string.Empty).Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries));
+                if (name.Length == 0)
+                    continue;
+                // Guid.Empty — поле ещё не перенесено, но переносится вместе (предпросмотр, WithPending).
+                var tag = new UsedeskFieldTag(link?.Id, link is not null && link.Options.TryGetValue(o.Id, out var id) ? id : null, f.Name);
+                // Usedesk пишет тег значения как «Поле:значение» (User_id:101294493); на всякий случай и просто значение.
+                result.TryAdd($"{fieldName}:{name}", tag);
+                result.TryAdd(name, tag);
+            }
+        }
+        return result;
+    }
+
+    /// <summary>Теги из условий показа поля («показывать, если у тикета тег X»): создаются до сопоставления, как у правил.</summary>
+    public static IReadOnlyList<string> TagNames(UsedeskField f, UsedeskRuleLookups lookups) =>
+        f.Conditions.Where(c => c.Target.Trim() == "tag").Select(c => UsedeskRuleMapping.TagList(c.Value)).Where(n => n.Count == 1)
+            .Select(n => n[0]).Where(n => lookups.FieldTags?.ContainsKey(n) != true && n.Length <= Core.Tags.Tag.NameMaxLength)
+            .Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+
     public static FieldMapping Field(UsedeskField f)
     {
         var name = UsedeskMapping.Clip(f.Name, TicketField.NameMaxLength) is { Length: > 0 } n ? n : $"Usedesk field {f.Id}";
@@ -40,7 +74,7 @@ public static class UsedeskFieldMapping
         if (f.TypeId == 4)
             notes.Add("Connected list: shown when the parent field has a value; its options do not depend on the parent's option");
         if (f.AddTag)
-            notes.Add("Values are not added as tags: Relayo has no tags yet");
+            notes.Add("Values are not added as tags: rules on these tags are imported as conditions on the field");
         if (!string.IsNullOrWhiteSpace(f.Mask))
             notes.Add("Input mask is not imported");
 

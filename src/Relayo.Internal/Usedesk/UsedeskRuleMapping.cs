@@ -1,5 +1,6 @@
 using System.Globalization;
 using System.Net;
+using System.Text.Json;
 using System.Text.RegularExpressions;
 using Relayo.Core.Automation;
 using Relayo.Core.Conversations;
@@ -11,18 +12,29 @@ namespace Relayo.Internal.Usedesk;
 /// Что уже перенесено в Relayo: на это ссылаются условия и действия правил.
 /// <paramref name="Channels"/> — company_email_channels.id → ключ канала правил (widget:…, telegram:…, whatsapp:…);
 /// <paramref name="EmailChannels"/> — перенесённые почтовые каналы: условий по ним в правилах пока нет;
-/// <paramref name="Fields"/> — перенесённые доп. поля (ticket_fields.id).
+/// <paramref name="Fields"/> — перенесённые доп. поля (ticket_fields.id);
+/// <paramref name="Tags"/> — теги Relayo по имени (без учёта регистра): их создают до сопоставления (<see cref="UsedeskRuleMapping.TagNames"/>);
+/// <paramref name="FieldTags"/> — теги, которые в Usedesk ставит значение доп. поля (add_tag): имя варианта → поле и вариант.
 /// </summary>
 public sealed record UsedeskRuleLookups(
     IReadOnlyDictionary<int, Guid> Users,
     IReadOnlyDictionary<int, Guid> Groups,
     IReadOnlyDictionary<int, string> Channels,
     IReadOnlySet<int> EmailChannels,
-    IReadOnlyDictionary<int, UsedeskFieldLink>? Fields = null)
+    IReadOnlyDictionary<int, UsedeskFieldLink>? Fields = null,
+    IReadOnlyDictionary<string, Guid>? Tags = null,
+    IReadOnlyDictionary<string, UsedeskFieldTag>? FieldTags = null)
 {
     public static readonly UsedeskRuleLookups Empty = new(new Dictionary<int, Guid>(), new Dictionary<int, Guid>(),
         new Dictionary<int, string>(), new HashSet<int>());
 }
+
+/// <summary>
+/// Тег, который в Usedesk ставит доп. поле с add_tag: вариант списка с тем же именем. В Relayo значения полей тегами
+/// не становятся — условие на такой тег переносится условием на поле.
+/// </summary>
+/// <param name="FieldId">null — поле ещё не перенесено.</param>
+public sealed record UsedeskFieldTag(Guid? FieldId, Guid? OptionId, string FieldName);
 
 /// <summary>Перенесённое доп. поле: id в Relayo, тип и варианты (ticket_field_options.id → id варианта).</summary>
 public sealed record UsedeskFieldLink(Guid Id, TicketFieldType Type, IReadOnlyDictionary<int, Guid> Options);
@@ -100,6 +112,15 @@ public static partial class UsedeskRuleMapping
         var actions = new List<RuleAction>();
         foreach (var a in t.Actions.OrderBy(a => a.Id))
         {
+            if (a.Action.Trim() is "add_tags" or "delete_tags")
+            {
+                var (tagActions, tagProblem) = TagActions(a, lookups);
+                if (tagProblem is not null)
+                    missing.Add(tagProblem);
+                else
+                    actions.AddRange(tagActions);
+                continue;
+            }
             var (action, problem) = Action(a, lookups, notes);
             if (action is null)
                 missing.Add(problem!);
@@ -230,6 +251,20 @@ public static partial class UsedeskRuleMapping
                     ? (null, null, Unsupported($"unknown priority “{Short(e.NewValue)}”"))
                     : (trigger, new RuleCondition("priority", "eq", priority.ToString()), null);
             }
+            // Теги изменились: событие и, если задан, условие «тег есть» (или поле — у тега из доп. поля).
+            case "ticket_changed" when condition == "tags":
+            {
+                if (!IsAny(e.Value))
+                    return (null, null, Unsupported("Relayo cannot check the previous tags"));
+                var trigger = new RuleTrigger(RuleCatalog.TagsChanged);
+                if (IsAny(e.NewValue))
+                    return (trigger, null, null);
+                var names = TagList(e.NewValue);
+                if (names.Count != 1)
+                    return (null, null, Unsupported("only one tag can be checked"));
+                var (tagCondition, problem) = TagCondition(names[0], "eq", lookups, notes);
+                return tagCondition is null ? (null, null, Unsupported(problem!)) : (trigger, tagCondition, null);
+            }
             // Тикет переоткрыт напоминанием.
             case "reminder_run" when condition.Length == 0 && IsAny(e.Value):
                 return (new RuleTrigger(RuleCatalog.ReminderFired), null, null);
@@ -255,7 +290,6 @@ public static partial class UsedeskRuleMapping
     private static string EventProblem(string target, string condition) => target switch
     {
         "ticket_changed" => condition.StartsWith("ticket_field", StringComparison.Ordinal) ? "custom fields are not in Relayo yet"
-            : condition == "tags" ? "tags are not in Relayo yet"
             : condition == "priority" ? "unknown priority event"
             : "Relayo has no such event",
         "comment_from_agent" => "Relayo has no event for internal notes yet",
@@ -281,7 +315,7 @@ public static partial class UsedeskRuleMapping
         // ничего не проверяет и пропускается. «0» — значение («без группы», «никому не назначен»). Флаги «да / нет»
         // и текст сообщения сюда не относятся.
         if (IsAny(c.Value) && op is not ("yes" or "no")
-            && (target is "status" or "assignee" or "group" or "channel" or "ticket_priority"
+            && (target is "status" or "assignee" or "group" or "channel" or "ticket_priority" or "tag"
                 || target.StartsWith(FieldPrefix, StringComparison.Ordinal)))
         {
             notes.Add($"Condition “{target} {op}” has no value: Usedesk treats it as always met, it is not imported");
@@ -326,6 +360,23 @@ public static partial class UsedeskRuleMapping
                 return (null, Unsupported(lookups.EmailChannels.Contains(id)
                     ? "rule conditions on email channels are not in Relayo yet"
                     : $"channel #{id} is not imported yet"));
+            }
+            // «Тег равен» — у тикета есть тег, «не равен» — нет.
+            case "tag":
+            {
+                var tagOp = op switch
+                {
+                    "text_equals" or "equals" => "eq",
+                    "text_not_equals" or "not_equals" => "neq",
+                    _ => null,
+                };
+                if (tagOp is null)
+                    return (null, Unsupported("Relayo checks only whether the ticket has a tag"));
+                var names = TagList(c.Value);
+                if (names.Count != 1)
+                    return (null, Unsupported("only one tag can be checked"));
+                var (condition, problem) = TagCondition(names[0], tagOp, lookups, notes);
+                return condition is null ? (null, Unsupported(problem!)) : (condition, null);
             }
             case "comment":
             {
@@ -411,7 +462,6 @@ public static partial class UsedeskRuleMapping
     private static string ConditionProblem(string target) => target switch
     {
         _ when target.StartsWith("ticket_field", StringComparison.Ordinal) => "custom fields are not in Relayo yet",
-        "tag" => "tags are not in Relayo yet",
         "sla_policy" => "SLA is not in Relayo",
         "assignee_online_status" or "agents_online_status" => "agent online status is not in Relayo yet",
         "last_message_from" => "Relayo cannot check who wrote the last message yet",
@@ -510,7 +560,6 @@ public static partial class UsedeskRuleMapping
     private static string ActionProblem(string type) => type switch
     {
         _ when type.StartsWith("ticket_field", StringComparison.Ordinal) => "custom fields are not in Relayo yet",
-        "add_tags" or "delete_tags" => "tags are not in Relayo yet",
         "assign_free_agent" or "assign_next_agent" => "Relayo distributes only among agents who are online",
         "user_message" => "notifications to agents are not in Relayo yet",
         "update_sla_policy" => "SLA is not in Relayo",
@@ -705,6 +754,88 @@ public static partial class UsedeskRuleMapping
             .Distinct().ToList();
 
     private const string FieldPrefix = "ticket_field__";
+
+    /// <summary>
+    /// Теги, которые нужны правилу в Relayo: из действий, условий и событий. Создаются до сопоставления, чтобы у правила
+    /// были их id. Теги доп. полей (<see cref="UsedeskRuleLookups.FieldTags"/>) в условиях становятся условиями на поле — их нет.
+    /// </summary>
+    public static IReadOnlyList<string> TagNames(UsedeskTrigger t, UsedeskRuleLookups lookups)
+    {
+        bool FromField(string name) => lookups.FieldTags?.ContainsKey(name) == true;
+        var names = t.Actions.Where(a => a.Action.Trim() is "add_tags" or "delete_tags").SelectMany(a => TagList(a.Value))
+            .Concat(t.Conditions.Where(c => c.Target.Trim() == "tag").Select(c => TagList(c.Value)).Where(n => n.Count == 1)
+                .Select(n => n[0]).Where(n => !FromField(n)))
+            .Concat(t.Targets.Where(e => e.Target.Trim() == "ticket_changed" && e.Condition?.Trim() == "tags")
+                .Select(e => TagList(e.NewValue)).Where(n => n.Count == 1).Select(n => n[0]).Where(n => !FromField(n)));
+        return names.Where(n => n.Length <= Core.Tags.Tag.NameMaxLength).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+    }
+
+    /// <summary>
+    /// Теги в значении Usedesk: имя, несколько через запятую или JSON-массив имён. Пробелы внутри имени схлопываются,
+    /// как у тегов Relayo.
+    /// </summary>
+    internal static IReadOnlyList<string> TagList(string? value)
+    {
+        if (IsAny(value))
+            return [];
+        var v = WebUtility.HtmlDecode(value!.Trim());
+        IEnumerable<string> parts;
+        if (v.StartsWith('['))
+        {
+            try
+            {
+                parts = JsonSerializer.Deserialize<List<JsonElement>>(v)?.Select(e => e.ToString()) ?? [];
+            }
+            catch (JsonException)
+            {
+                parts = v.Split(',');
+            }
+        }
+        else
+        {
+            parts = v.Split(',');
+        }
+        return parts.Select(p => string.Join(' ', p.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries)))
+            .Where(p => p.Length > 0).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+    }
+
+    /// <summary>Условие «тег есть / нет». Тег доп. поля — условие «поле = вариант» (в Relayo значения полей не ставят теги).</summary>
+    private static (RuleCondition? Condition, string? Problem) TagCondition(string name, string op, UsedeskRuleLookups lookups,
+        List<string> notes)
+    {
+        if (lookups.FieldTags?.TryGetValue(name, out var field) == true)
+        {
+            if (field.FieldId is not { } fieldId || field.OptionId is not { } optionId)
+                return (null, $"tag “{Short(name)}” is set by the field “{field.FieldName}”: import Ticket fields first");
+            notes.Add($"Tag “{name}” is set by the field “{field.FieldName}” in Usedesk: imported as a condition on the field");
+            return (new RuleCondition("ticket_field", op, optionId.ToString(), fieldId), null);
+        }
+        if (name.Length > Core.Tags.Tag.NameMaxLength)
+            return (null, $"the tag is longer than {Core.Tags.Tag.NameMaxLength} characters");
+        return lookups.Tags?.TryGetValue(name, out var id) == true
+            ? (new RuleCondition("tag", op, id.ToString()), null)
+            : (null, $"tag “{Short(name)}” is not in Relayo");
+    }
+
+    /// <summary>add_tags / delete_tags: по действию Relayo на каждый тег.</summary>
+    private static (IReadOnlyList<RuleAction> Actions, string? Problem) TagActions(UsedeskTriggerAction a, UsedeskRuleLookups lookups)
+    {
+        var type = a.Action.Trim();
+        string Unsupported(string why) => $"Action “{type} {Short(a.Value)}”: {why}";
+        var names = TagList(a.Value);
+        if (names.Count == 0)
+            return ([], Unsupported("no tags"));
+        var actions = new List<RuleAction>();
+        foreach (var name in names)
+        {
+            if (name.Length > Core.Tags.Tag.NameMaxLength)
+                return ([], Unsupported($"the tag is longer than {Core.Tags.Tag.NameMaxLength} characters"));
+            if (lookups.Tags?.TryGetValue(name, out var id) != true)
+                return ([], Unsupported($"tag “{Short(name)}” is not in Relayo"));
+            actions.Add(new RuleAction(type == "add_tags" ? "add_tag" : "remove_tag", id.ToString()));
+        }
+        return (actions, null);
+    }
 
     /// <summary>
     /// HTTP-запрос Usedesk → наш: get_query — адрес целиком, post_query — JSON {"url", "data", "headers"}. Переменные

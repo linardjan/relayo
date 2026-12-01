@@ -69,6 +69,10 @@ public sealed class RelayoDbContext(DbContextOptions<RelayoDbContext> options) :
 
     public DbSet<Fields.TicketFieldValue> TicketFieldValues => Set<Fields.TicketFieldValue>();
 
+    public DbSet<Tags.Tag> Tags => Set<Tags.Tag>();
+
+    public DbSet<Tags.TicketTag> TicketTags => Set<Tags.TicketTag>();
+
     protected override void OnModelCreating(ModelBuilder modelBuilder) =>
         modelBuilder.ApplyConfigurationsFromAssembly(typeof(RelayoDbContext).Assembly);
 }

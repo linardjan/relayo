@@ -47,11 +47,13 @@ public sealed class RuleContextLoader(RelayoDbContext db)
             ? await db.Users.Where(u => u.Id == assignee).Select(u => u.Alias).SingleOrDefaultAsync(ct)
             : null;
         var fields = await FieldValuesAsync(ticket.Id, ct);
+        var tags = (await db.TicketTags.AsNoTracking().Where(t => t.TicketId == ticket.Id).Select(t => t.TagId).ToListAsync(ct))
+            .ToHashSet();
 
         return new TicketRuleContext(
             new RuleContext(lastClient?.Channel, channelKey, client.SiteId, ticket.Status, ticket.AssigneeId,
                 client.IsVerified, (eventMessage ?? lastClient)?.Text, client.Locale, ticket.GroupId, fields,
-                ticket.Priority, ticket.ReminderAt is not null),
+                ticket.Priority, ticket.ReminderAt is not null, tags),
             (eventMessage ?? lastClient)?.ChatId,
             client.DisplayName ?? client.ExternalClientId,
             alias);

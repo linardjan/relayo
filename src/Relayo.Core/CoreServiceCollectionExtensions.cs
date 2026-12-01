@@ -49,6 +49,7 @@ public static class CoreServiceCollectionExtensions
         services.AddSingleton(new Automation.AdminLinks(null));
         services.AddScoped<Fields.TicketFieldService>();
         services.AddScoped<Company.CompanySettingsService>();
+        services.AddScoped<Tags.TagService>();
 
         services.AddSingleton(database);
         services.AddHostedService<DatabaseInitializer>();

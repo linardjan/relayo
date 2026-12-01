@@ -6,7 +6,8 @@ namespace Relayo.Core.Automation;
 
 /// <summary>
 /// Всё, что известно о тикете в момент события: по этим данным проверяются условия правила.
-/// <paramref name="Fields"/> — значения доп. полей тикета (id поля → значение, как в <see cref="Relayo.Core.Fields.TicketFieldValue.AsString"/>).
+/// <paramref name="Fields"/> — значения доп. полей тикета (id поля → значение, как в <see cref="Relayo.Core.Fields.TicketFieldValue.AsString"/>);
+/// <paramref name="Tags"/> — id тегов тикета.
 /// </summary>
 public sealed record RuleContext(
     Channel? ChannelType,
@@ -20,7 +21,8 @@ public sealed record RuleContext(
     Guid? GroupId = null,
     IReadOnlyDictionary<Guid, string>? Fields = null,
     TicketPriority Priority = TicketPriority.Medium,
-    bool HasReminder = false);
+    bool HasReminder = false,
+    IReadOnlySet<Guid>? Tags = null);
 
 /// <summary>Проверка условий правила. Без БД и побочных эффектов, поэтому легко тестируется.</summary>
 public static partial class RuleMatcher
@@ -59,6 +61,7 @@ public static partial class RuleMatcher
             "client_verified" => ctx.ClientVerified == (value == "true"),
             "priority" => Compare(Equal(ctx.Priority.ToString())),
             "has_reminder" => ctx.HasReminder == (value == "true"),
+            "tag" => Compare(Guid.TryParse(value, out var tagId) && ctx.Tags?.Contains(tagId) == true),
             "client_locale" => Compare(ctx.ClientLocale is not null
                                        && (Equal(ctx.ClientLocale) || ctx.ClientLocale.StartsWith(value + "-", StringComparison.OrdinalIgnoreCase))),
             "message_text" => MatchesText(condition.Operator, value, ctx.MessageText, useWordForms, ignoreHtml),

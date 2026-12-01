@@ -35,6 +35,8 @@ const db = (sql) => execFileSync('node', [path.join(__dirname, 'db.cjs'), sql], 
     db("DELETE FROM users WHERE usedesk_id IN (101, 102, 103) AND source = 'ActiveDirectory'")
     // Группа «Продажи», заведённая проверкой вручную, если прогон прервался до импорта групп.
     for (const g of (await call('GET', '/groups')).body ?? []) if (g.name === 'Продажи') await call('DELETE', `/groups/${g.id}`)
+    // Теги, созданные импортом правил и условий показа полей (tools/usedesk-mock).
+    for (const tag of (await call('GET', '/tags')).body ?? []) if (['ru', 'vip'].includes(tag.name)) await call('DELETE', `/tags/${tag.id}`)
   }
 
   try {
@@ -129,14 +131,18 @@ const db = (sql) => execFileSync('node', [path.join(__dirname, 'db.cjs'), sql], 
     check('preview: fields of our company in the card order, deleted hidden', p.fields.map((f) => f.id).join() === '55,56,57,58', p.fields.map((f) => f.id).join())
     check('preview: rules wait for fields', rule0(p, 307).notes.some((n) => /ticket field #55 is not imported yet/.test(n)), rule0(p, 307).notes.join(' | '))
     check('preview: connected list notes', fieldRow(56).notes[0] === 'Shown when “Тематики бота” has a value'
-      && fieldRow(56).notes.some((n) => /^Not imported — Display condition “tag/.test(n)) && !fieldRow(56).notes.some((n) => /channel/.test(n)), fieldRow(56).notes.join(' | '))
+      && !fieldRow(56).notes.some((n) => n.startsWith('Not imported')), fieldRow(56).notes.join(' | '))
     const fieldsImported = await call('POST', '/usedesk/import', { kind: 'Fields', ids: [55, 56, 57, 58] })
     check('fields imported without a site', fieldsImported.body?.imported === 4 && fieldsImported.body.skipped.length === 0, JSON.stringify(fieldsImported.body))
     const fields = Object.fromEntries((await call('GET', '/ticket-fields')).body.filter((f) => f.usedeskId).map((f) => [f.usedeskId, f]))
     check('field 55: list without the deleted option, hidden option kept, required', fields[55]?.type === 'List' && fields[55].isRequired
       && fields[55].options.map((o) => `${o.name}${o.isHidden ? ' (hidden)' : ''}`).join() === 'Выбор языка,Оплата,Только для бота (hidden)', JSON.stringify(fields[55]))
-    check('field 56: child of 55, shown only in the widget channel', fields[56]?.parentFieldId === fields[55]?.id
-      && JSON.stringify(fields[56].conditions) === JSON.stringify({ all: [{ field: 'channel', operator: 'eq', value: `widget:${widget.id}`, fieldId: null }], any: [] }),
+    // Условие на тег переносится: тег «vip» создаётся при импорте.
+    const tagId = async (name) => (await call('GET', '/tags')).body.find((t) => t.name === name)?.id
+    const vipTag = await tagId('vip')
+    check('field 56: child of 55, shown only in the widget channel with the tag', fields[56]?.parentFieldId === fields[55]?.id && !!vipTag
+      && JSON.stringify(fields[56].conditions) === JSON.stringify({ all: [{ field: 'channel', operator: 'eq', value: `widget:${widget.id}`, fieldId: null },
+        { field: 'tag', operator: 'eq', value: vipTag, fieldId: null }], any: [] }),
       JSON.stringify(fields[56]))
     check('fields 57 and 58: read-only text, checkbox for rules only', fields[57]?.type === 'Text' && fields[57].isReadOnly && !fields[55].isReadOnly
       && fields[58]?.type === 'Checkbox' && fields[58].isHidden)
@@ -148,8 +154,8 @@ const db = (sql) => execFileSync('node', [path.join(__dirname, 'db.cjs'), sql], 
     // Правила — последними: ссылаются на сотрудников, группы, каналы и поля
     const rule = (id) => p.rules.find((r) => r.id === id)
     check('preview: rules of our company in the Usedesk order, deleted hidden', p.rules.map((r) => r.id).join() === '302,303,301,304,307,308,309,310,311,312', p.rules.map((r) => r.id).join())
-    check('preview: unsupported parts are listed', rule(302).notes.some((n) => /Action “add_tags.*tags/.test(n)) && rule(302).notes[0].startsWith('Imported disabled')
-      && !rule(302).notes.some((n) => /ticket_field/.test(n)), rule(302).notes.join(' | '))
+    check('preview: unsupported parts are listed', rule(312).notes.some((n) => /Action “post_query/.test(n)) && rule(312).notes[0].startsWith('Imported disabled')
+      && !rule(302).notes.some((n) => n.startsWith('Not imported')), [...rule(302).notes, ...rule(312).notes].join(' | '))
     check('preview: complete rule has no missing parts', !rule(301).notes.some((n) => n.startsWith('Not imported')) && !rule(303).notes.some((n) => n.startsWith('Not imported')),
       [...rule(301).notes, ...rule(303).notes].join(' | '))
     const before = (await rulesApi('GET', '/')).body.length
@@ -160,7 +166,7 @@ const db = (sql) => execFileSync('node', [path.join(__dirname, 'db.cjs'), sql], 
     const byUsedesk = Object.fromEntries([301, 302, 303, 304].map((id) => [id, list.find((r) => r.id === rule(id).importedId)]))
     check('rules appended in the Usedesk order', list.slice(before).map((r) => r.id).join() === [302, 303, 301, 304, 307, 308, 309, 310, 311, 312].map((id) => rule(id).importedId).join(),
       list.map((r) => r.name).join(' | '))
-    check('enabled only when complete and enabled in Usedesk', byUsedesk[301].isEnabled && !byUsedesk[302].isEnabled && byUsedesk[303].isEnabled && !byUsedesk[304].isEnabled,
+    check('enabled only when complete and enabled in Usedesk', byUsedesk[301].isEnabled && byUsedesk[302].isEnabled && byUsedesk[303].isEnabled && !byUsedesk[304].isEnabled,
       JSON.stringify(Object.values(byUsedesk).map((r) => [r.name, r.isEnabled])))
     const r301 = (await rulesApi('GET', `/${rule(301).importedId}`)).body
     check('rule 301: channel, any text, reply and status', r301.useWordForms && r301.description === 'Отвечает в чате сайта'
@@ -176,9 +182,11 @@ const db = (sql) => execFileSync('node', [path.join(__dirname, 'db.cjs'), sql], 
       && r303.definition.whatAll[0]?.value === support && r303.definition.actions.map((a) => a.type).join() === 'assign,add_note'
       && r303.definition.actions[0].value === anna2.id, JSON.stringify(r303.definition))
     const r302 = (await rulesApi('GET', `/${rule(302).importedId}`)).body
-    check('rule 302: what was not imported is in the description, the field condition is imported', /Not imported from Usedesk:\n- Action “add_tags/.test(r302.description ?? '')
-      && JSON.stringify(r302.definition.whatAll) === JSON.stringify([{ field: 'ticket_field', operator: 'eq', value: option(55, 'Выбор языка'), fieldId: fields[55].id }]),
-      JSON.stringify({ d: r302.description, what: r302.definition.whatAll }))
+    const ruTag = await tagId('ru')
+    check('rule 302: field condition and the tag action imported, the tag created', r302.description === null && !!ruTag
+      && JSON.stringify(r302.definition.whatAll) === JSON.stringify([{ field: 'ticket_field', operator: 'eq', value: option(55, 'Выбор языка'), fieldId: fields[55].id }])
+      && JSON.stringify(r302.definition.actions[0]) === JSON.stringify({ type: 'add_tag', value: ruTag, fieldId: null }),
+      JSON.stringify({ d: r302.description, what: r302.definition.whatAll, do: r302.definition.actions }))
     const r307 = (await rulesApi('GET', `/${rule(307).importedId}`)).body
     check('rule 307: field event, condition and action', r307.isEnabled
       && JSON.stringify(r307.definition.whenAll) === JSON.stringify([{ type: 'ticket_field_changed', minutes: null, fieldId: fields[55].id }])

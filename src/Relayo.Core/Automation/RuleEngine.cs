@@ -47,7 +47,7 @@ public sealed record RuleRunResult(Guid TicketId, bool TicketChanged, IReadOnlyL
 /// <summary>
 /// Движок правил (п. 3.6 ТЗ): на событие проверяет включённые правила по порядку, выполняет действия
 /// подходящих и пишет журнал. Изменения, которые сделали действия правил (статус, закрытие, назначение, приоритет,
-/// доп. поле), — тоже события: после прохода по ним проверяются остальные правила (цепочка, как в Usedesk).
+/// доп. поле, теги), — тоже события: после прохода по ним проверяются остальные правила (цепочка, как в Usedesk).
 /// Зациклиться цепочка не может: за один запуск каждое правило срабатывает не больше одного раза. Правила
 /// с <see cref="Rule.IgnoreRuleChanges"/> на изменения других правил не запускаются.
 /// Автоответов не больше <see cref="MaxAutoRepliesPerHour"/> на тикет в час.
@@ -61,6 +61,7 @@ public sealed class RuleEngine(
     Security.SecretProtector protector,
     AdminLinks links,
     Company.CompanySettingsService company,
+    Tags.TagService tags,
     TimeProvider time,
     ILogger<RuleEngine> logger)
 {
@@ -218,6 +219,7 @@ public sealed class RuleEngine(
         // Что было до действий: изменения станут событиями для других правил.
         var (statusBefore, assigneeBefore, priorityBefore) = (ticket.Status, ticket.AssigneeId, ticket.Priority);
         var changedFields = new List<Guid>();
+        var tagsChanged = false;
 
         foreach (var action in rule.Definition.Actions)
         {
@@ -407,6 +409,29 @@ public sealed class RuleEngine(
                     done.Add("clear_reminder");
                     break;
 
+                case "add_tag":
+                {
+                    var (added, tagProblem) = await tags.AddAsync(ticket.Id, action.Value, ct);
+                    if (tagProblem is not null)
+                    {
+                        skipped.Add($"add_tag: {tagProblem}");
+                        break;
+                    }
+                    tagsChanged |= added;
+                    run.TicketChanged |= added;
+                    done.Add(added ? "add_tag" : "add_tag (already there)");
+                    break;
+                }
+
+                case "remove_tag":
+                {
+                    var removed = await tags.RemoveAsync(ticket.Id, action.Value, ct);
+                    tagsChanged |= removed;
+                    run.TicketChanged |= removed;
+                    done.Add(removed ? "remove_tag" : "remove_tag (not there)");
+                    break;
+                }
+
                 default:
                     skipped.Add($"{action.Type}: not supported");
                     break;
@@ -425,6 +450,8 @@ public sealed class RuleEngine(
             run.Changes.Enqueue(new RuleChange(RuleCatalog.PriorityChanged, null, rule.Name));
         foreach (var fieldId in changedFields.Distinct())
             run.Changes.Enqueue(new RuleChange(RuleCatalog.FieldChanged, fieldId, rule.Name));
+        if (tagsChanged)
+            run.Changes.Enqueue(new RuleChange(RuleCatalog.TagsChanged, null, rule.Name));
 
         var details = (done.Count > 0 ? "Done: " + string.Join(", ", done) : "Nothing done")
                       + (skipped.Count > 0 ? ". Skipped: " + string.Join("; ", skipped) : string.Empty);

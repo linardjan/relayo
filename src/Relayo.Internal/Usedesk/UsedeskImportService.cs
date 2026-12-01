@@ -83,6 +83,7 @@ public sealed class UsedeskImportService(
     TelegramBotSettingsService telegram,
     RuleService rules,
     TicketFieldService fields,
+    Relayo.Core.Tags.TagService tags,
     TimeProvider time,
     ILogger<UsedeskImportService> logger)
 {
@@ -270,6 +271,12 @@ public sealed class UsedeskImportService(
         // Правила — по уже перенесённому: сотрудники, группы, каналы и поля, на которые они ссылаются, должны быть в Relayo.
         var fieldLinks = await FieldLinksAsync(ct);
         var lookups = RuleLookups(users, linkedGroups, emails, bots, numbers, widgets, fieldLinks);
+        // Теги правил импорт создаёт сам: в предпросмотре недостающие — как будто уже есть.
+        var tagIds = (await db.Tags.AsNoTracking().Select(x => new { x.Name, x.Id }).ToListAsync(ct))
+            .ToDictionary(x => x.Name, x => x.Id, StringComparer.OrdinalIgnoreCase);
+        lookups = lookups with { FieldTags = UsedeskFieldMapping.FieldTags(data.Fields ?? [], fieldLinks), Tags = tagIds };
+        foreach (var name in (data.Rules ?? []).SelectMany(t => UsedeskRuleMapping.TagNames(t, lookups)))
+            tagIds.TryAdd(name, Guid.Empty);
         var importedRules = await db.Rules.AsNoTracking().Where(r => r.UsedeskId != null)
             .ToDictionaryAsync(r => r.UsedeskId!.Value, r => r.Id, ct);
         var ruleRows = (data.Rules ?? []).Select(t =>
@@ -285,7 +292,10 @@ public sealed class UsedeskImportService(
         }).ToList();
 
         // Поля ссылаются друг на друга (родитель, условия показа) и переносятся вместе: ещё не перенесённые — как будто уже в Relayo.
-        var fieldLookups = lookups with { Fields = UsedeskFieldMapping.WithPending(fieldLinks, data.Fields ?? []) };
+        var pendingFields = UsedeskFieldMapping.WithPending(fieldLinks, data.Fields ?? []);
+        var fieldLookups = lookups with { Fields = pendingFields, FieldTags = UsedeskFieldMapping.FieldTags(data.Fields ?? [], pendingFields) };
+        foreach (var name in (data.Fields ?? []).SelectMany(f => UsedeskFieldMapping.TagNames(f, fieldLookups)))
+            tagIds.TryAdd(name, Guid.Empty);
         var fieldName = (data.Fields ?? []).ToDictionary(f => f.Id, f => f.Name);
         var fieldRows = (data.Fields ?? []).Select(f =>
         {
@@ -445,11 +455,14 @@ public sealed class UsedeskImportService(
                 if (data.Rules is null)
                     throw new DomainException(ErrorCodes.InvalidInput, "Rule tables were not found in the Usedesk database");
                 var lookups = await RuleLookupsAsync(ct);
+                lookups = lookups with { FieldTags = UsedeskFieldMapping.FieldTags(data.Fields ?? [], lookups.Fields ?? new Dictionary<int, UsedeskFieldLink>()) };
                 // В порядке применения Usedesk: каждое следующее встаёт в конец списка правил Relayo.
                 foreach (var t in data.Rules.Where(t => ids.Contains(t.Id)))
                     await Run(t.Id, t.Name, async () =>
                     {
-                        var mapping = UsedeskRuleMapping.Rule(t, lookups);
+                        // Теги правила: нет в Relayo — создаются (в Usedesk их тоже заводят прямо в правиле).
+                        var ruleTags = await tags.EnsureAsync(UsedeskRuleMapping.TagNames(t, lookups), ct);
+                        var mapping = UsedeskRuleMapping.Rule(t, lookups with { Tags = ruleTags });
                         await rules.ImportAsync(mapping.Input, t.Id, userId, ct);
                         if (!mapping.Complete)
                             logger.LogWarning("Usedesk import Rules #{UsedeskId} “{Name}” imported disabled, not imported: {Missing}",
@@ -473,6 +486,9 @@ public sealed class UsedeskImportService(
                     });
                 // Родитель и условия показа ссылаются на другие поля: задаются, когда перенесены все выбранные.
                 var lookups = await RuleLookupsAsync(ct);
+                lookups = lookups with { FieldTags = UsedeskFieldMapping.FieldTags(data.Fields, lookups.Fields ?? new Dictionary<int, UsedeskFieldLink>()) };
+                // Теги условий показа («поле видно, если у тикета тег X») создаются, как у правил.
+                lookups = lookups with { Tags = await tags.EnsureAsync(created.SelectMany(c => UsedeskFieldMapping.TagNames(c.Field, lookups)), ct) };
                 foreach (var (f, id) in created)
                     await LinkFieldAsync(f, id, lookups, ct);
                 break;

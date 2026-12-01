@@ -77,7 +77,7 @@ export const rulesApi = {
 // Справочник событий, условий и действий. Совпадает с RuleCatalog на сервере.
 export type ValueKind =
   | 'None' | 'Text' | 'ChannelType' | 'Channel' | 'Site' | 'Status' | 'User' | 'Boolean' | 'Group' | 'TicketField' | 'Agents' | 'Http'
-  | 'Priority' | 'Reminder'
+  | 'Priority' | 'Reminder' | 'Tag'
 
 /** Событие, условие и действие доп. поля: само поле выбирается в том же списке. */
 export const fieldChanged = 'ticket_field_changed'
@@ -108,6 +108,7 @@ export const triggerTypes: { type: string; hasMinutes: boolean }[] = [
   { type: fieldChanged, hasMinutes: false },
   { type: 'priority_changed', hasMinutes: false },
   { type: 'reminder_fired', hasMinutes: false },
+  { type: 'tags_changed', hasMinutes: false },
   { type: 'no_operator_reply', hasMinutes: true },
   { type: 'no_client_reply', hasMinutes: true },
 ]
@@ -122,6 +123,7 @@ export const conditionFields: { field: string; operators: string[]; value: Value
   { field: 'group', operators: equality, value: 'Group' },
   { field: 'priority', operators: equality, value: 'Priority' },
   { field: 'has_reminder', operators: ['eq'], value: 'Boolean' },
+  { field: 'tag', operators: equality, value: 'Tag' },
   { field: 'client_verified', operators: ['eq'], value: 'Boolean' },
   { field: 'message_text', operators: ['contains', 'not_contains', 'eq', 'neq', 'regex'], value: 'Text' },
   { field: 'client_locale', operators: equality, value: 'Text' },
@@ -145,4 +147,6 @@ export const actionTypes: { type: string; value: ValueKind }[] = [
   { type: 'set_priority', value: 'Priority' },
   { type: 'set_reminder', value: 'Reminder' },
   { type: 'clear_reminder', value: 'None' },
+  { type: 'add_tag', value: 'Tag' },
+  { type: 'remove_tag', value: 'Tag' },
 ]

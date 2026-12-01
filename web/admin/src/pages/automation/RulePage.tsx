@@ -22,7 +22,7 @@ import {
 } from '../../api/automation'
 import { fieldsApi, type TicketField } from '../../api/fields'
 import { settingsApi } from '../../api/settings'
-import { PRIORITIES } from '../../api/tickets'
+import { PRIORITIES, ticketsApi } from '../../api/tickets'
 import { formatDateTime } from '../../format'
 import { Page, SectionCard } from '../../layout/Page'
 import { errorText } from '../../settings/errors'
@@ -558,6 +558,44 @@ function FieldValueInput({
   return <Select value={value ?? undefined} placeholder={t('rules.choose')} onChange={(v) => onChange(v)} options={options} showSearch optionFilterProp="label" />
 }
 
+/** Тег правила: выбрать из имеющихся или ввести новый — он создаётся сразу (как в Usedesk). Значение — id тега. */
+function TagValueInput({ value, onChange }: { value: string | null; onChange: (v: string | null) => void }) {
+  const { t } = useTranslation()
+  const { message } = AntApp.useApp()
+  const queryClient = useQueryClient()
+  const tags = useQuery({ queryKey: ['tags', 'choices'], queryFn: ticketsApi.tags })
+  const [search, setSearch] = useState('')
+  const create = useMutation({
+    mutationFn: (name: string) => settingsApi.createTag(name),
+    onSuccess: (tag) => {
+      void queryClient.invalidateQueries({ queryKey: ['tags'] })
+      onChange(tag.id)
+      setSearch('')
+    },
+    onError: (e) => message.error(errorText(e, t('settings.saveFailed'))),
+  })
+  const name = search.trim()
+  const exists = (tags.data ?? []).some((tag) => tag.name.toLowerCase() === name.toLowerCase())
+  return (
+    <Select
+      value={value ?? undefined}
+      placeholder={t('rules.chooseTag')}
+      showSearch
+      searchValue={search}
+      onSearch={setSearch}
+      optionFilterProp="label"
+      loading={tags.isLoading || create.isPending}
+      onChange={(v: string) => (v === NEW_TAG ? create.mutate(name) : onChange(v))}
+      options={[
+        ...(tags.data ?? []).map((tag) => ({ value: tag.id, label: tag.name })),
+        ...(name && !exists ? [{ value: NEW_TAG, label: t('rules.createTag', { name }) }] : []),
+      ]}
+    />
+  )
+}
+
+const NEW_TAG = '__new_tag__'
+
 /** Поле значения: список или текст, в зависимости от того, что ждёт условие или действие. */
 function ValueInput({
   kind,
@@ -628,6 +666,8 @@ function ValueInput({
       )
     case 'Priority':
       return select(PRIORITIES.map((p) => ({ value: p, label: t(`ticket.priority.${p}`) })))
+    case 'Tag':
+      return <TagValueInput value={value} onChange={onChange} />
     case 'Boolean':
       return select([
         { value: 'true', label: t('rules.yes') },

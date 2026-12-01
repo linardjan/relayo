@@ -410,3 +410,26 @@ internal sealed class TicketFieldValueConfiguration : IEntityTypeConfiguration<F
         b.HasOne<Fields.TicketFieldOption>().WithMany().HasForeignKey(v => v.OptionId).OnDelete(DeleteBehavior.NoAction);
     }
 }
+
+internal sealed class TagConfiguration : IEntityTypeConfiguration<Tags.Tag>
+{
+    public void Configure(EntityTypeBuilder<Tags.Tag> b)
+    {
+        b.HasKey(t => t.Id);
+        b.Property(t => t.Name).HasMaxLength(Tags.Tag.NameMaxLength);
+        // Без учёта регистра (сопоставление по умолчанию): «Оплата» и «оплата» — один тег, как в Usedesk.
+        b.HasIndex(t => t.Name).IsUnique();
+    }
+}
+
+internal sealed class TicketTagConfiguration : IEntityTypeConfiguration<Tags.TicketTag>
+{
+    public void Configure(EntityTypeBuilder<Tags.TicketTag> b)
+    {
+        b.HasKey(t => new { t.TicketId, t.TagId });
+        // Фильтр списка тикетов по тегу и подсчёт тикетов у тега.
+        b.HasIndex(t => new { t.TagId, t.TicketId });
+        b.HasOne<Ticket>().WithMany().HasForeignKey(t => t.TicketId).OnDelete(DeleteBehavior.Cascade);
+        b.HasOne<Tags.Tag>().WithMany().HasForeignKey(t => t.TagId).OnDelete(DeleteBehavior.Cascade);
+    }
+}

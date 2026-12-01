@@ -26,7 +26,8 @@ public sealed record TicketSummary(
     Guid? GroupId,
     string? GroupName,
     TicketPriority Priority = TicketPriority.Medium,
-    DateTimeOffset? ReminderAt = null);
+    DateTimeOffset? ReminderAt = null,
+    IReadOnlyList<Tags.TagChoice>? Tags = null);
 
 public sealed record GroupOption(Guid Id, string Name);
 
@@ -49,7 +50,8 @@ public sealed record TicketFilter(
     DateTimeOffset? CreatedTo = null,
     DateTimeOffset? UpdatedFrom = null,
     DateTimeOffset? UpdatedTo = null,
-    IReadOnlyList<TicketPriority>? Priorities = null);
+    IReadOnlyList<TicketPriority>? Priorities = null,
+    IReadOnlyList<Guid>? TagIds = null);
 
 public sealed record TicketPage(IReadOnlyList<TicketSummary> Items, int Total);
 
@@ -112,7 +114,7 @@ public sealed class TicketService(RelayoDbContext db, WidgetConversationService 
             ? s.Ticket.Status != TicketStatus.Closed
             : s.Ticket.Status == TicketStatus.Closed && s.Ticket.MergedIntoId == null);
         var rows = await query.OrderByDescending(s => s.Ticket.LastMessageAt).Take(ListLimit).ToListAsync(ct);
-        return rows.Select(ToSummary).ToList();
+        return await WithTagsAsync(rows.Select(ToSummary), ct);
     }
 
     public const int MaxPageSize = 100;
@@ -130,6 +132,9 @@ public sealed class TicketService(RelayoDbContext db, WidgetConversationService 
             q = q.Where(s => s.Ticket.LastClientChannel == channel);
         if (f.Priorities is { Count: > 0 } priorities)
             q = q.Where(s => priorities.Contains(s.Ticket.Priority));
+        // Несколько тегов — тикеты хотя бы с одним из них.
+        if (f.TagIds is { Count: > 0 } tagIds)
+            q = q.Where(s => db.TicketTags.Any(tt => tt.TicketId == s.Ticket.Id && tagIds.Contains(tt.TagId)));
         if (f.Assignee == "me")
             q = q.Where(s => s.Ticket.AssigneeId == currentUserId);
         else if (f.Assignee == "none")
@@ -167,7 +172,7 @@ public sealed class TicketService(RelayoDbContext db, WidgetConversationService 
         var total = await q.CountAsync(ct);
         var rows = await q.OrderByDescending(s => s.Ticket.LastMessageAt)
             .Skip((page - 1) * pageSize).Take(pageSize).ToListAsync(ct);
-        return new TicketPage(rows.Select(ToSummary).ToList(), total);
+        return new TicketPage(await WithTagsAsync(rows.Select(ToSummary), ct), total);
     }
 
     /// <summary>Сотрудники, которым можно назначить запрос: не заблокированные.</summary>
@@ -296,7 +301,7 @@ public sealed class TicketService(RelayoDbContext db, WidgetConversationService 
     {
         var row = await Summaries().SingleOrDefaultAsync(s => s.Ticket.Id == ticketId, ct)
                   ?? throw new DomainException(ErrorCodes.TicketNotFound, "Ticket not found");
-        return ToSummary(row);
+        return (await WithTagsAsync([ToSummary(row)], ct))[0];
     }
 
     public async Task<TicketDetails> GetAsync(Guid ticketId, CancellationToken ct)
@@ -323,7 +328,7 @@ public sealed class TicketService(RelayoDbContext db, WidgetConversationService 
         var files = await attachments.ForChatsAsync(chatIds, since: null, ct);
         messages = messages.Select(m => files.Contains(m.Id) ? m with { Attachments = files[m.Id].ToList() } : m).ToList();
         var byChat = messages.ToLookup(m => m.ChatId);
-        var summary = ToSummary(row);
+        var summary = (await WithTagsAsync([ToSummary(row)], ct))[0];
         return new TicketDetails(
             summary,
             new ClientCard(row.ClientId, summary.ClientLabel, row.SiteCode, row.ExternalClientId, row.Locale,
@@ -514,6 +519,14 @@ public sealed class TicketService(RelayoDbContext db, WidgetConversationService 
         r.Ticket.AssigneeId, r.AssigneeName, r.Ticket.CreatedAt, r.Ticket.LastMessageAt, r.Ticket.LastMessagePreview,
         r.Ticket.LastClientChannel, r.Ticket.Subject, r.Ticket.Source, r.Ticket.SourceChannel, r.Ticket.GroupId,
         r.GroupName, r.Ticket.Priority, r.Ticket.ReminderAt);
+
+    /// <summary>Теги тикетов в сводках: одним запросом на страницу.</summary>
+    private async Task<List<TicketSummary>> WithTagsAsync(IEnumerable<TicketSummary> summaries, CancellationToken ct)
+    {
+        var list = summaries.ToList();
+        var tags = await Tags.TagService.ForTicketsAsync(db, list.Select(s => s.Id).ToList(), ct);
+        return list.Select(s => s with { Tags = tags[s.Id].ToList() }).ToList();
+    }
 
     /// <summary>Как клиент подписан у сотрудников: имя (введённое сотрудником или из мессенджера), иначе clientId.</summary>
     internal static string ClientLabel(Guid clientId, string? externalClientId, string? displayName) =>

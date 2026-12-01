@@ -356,6 +356,7 @@ public sealed class RuleService(RelayoDbContext db, Security.SecretProtector pro
             RuleValueKind.Group => value == "none"
                                    || (Guid.TryParse(value, out var groupId) && await db.AgentGroups.AnyAsync(g => g.Id == groupId, ct)),
             RuleValueKind.Agents => await AgentPoolExistsAsync(value, ct),
+            RuleValueKind.Tag => Guid.TryParse(value, out var tagId) && await db.Tags.AnyAsync(t => t.Id == tagId, ct),
             _ => false,
         };
         if (!ok)

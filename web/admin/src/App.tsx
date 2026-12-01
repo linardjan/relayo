@@ -23,6 +23,7 @@ import { RulePage } from './pages/automation/RulePage'
 import { RulesPage } from './pages/automation/RulesPage'
 import { LdapPage } from './pages/settings/LdapPage'
 import { CompanyPage } from './pages/settings/CompanyPage'
+import { TagsPage } from './pages/TagsPage'
 import { UsedeskImportPage } from './pages/settings/UsedeskImportPage'
 import { SitePage } from './pages/settings/SitePage'
 import { leaves } from './layout/menu'
@@ -92,6 +93,7 @@ export default function App() {
         <Route path="settings/fields/new" element={<RequireAdmin><TicketFieldPage /></RequireAdmin>} />
         <Route path="settings/fields/:fieldId" element={<RequireAdmin><TicketFieldPage /></RequireAdmin>} />
         <Route path="settings/company" element={<RequireAdmin><CompanyPage /></RequireAdmin>} />
+        <Route path="tags" element={<RequireAdmin><TagsPage /></RequireAdmin>} />
         <Route path="settings/ldap" element={<RequireAdmin><LdapPage /></RequireAdmin>} />
         <Route path="settings/usedesk" element={<RequireAdmin><UsedeskImportPage /></RequireAdmin>} />
         <Route path="automation/rules" element={<RequireAdmin><RulesPage /></RequireAdmin>} />

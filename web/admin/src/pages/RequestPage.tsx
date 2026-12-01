@@ -8,6 +8,7 @@ import { ApiError } from '../api/client'
 import { clientsApi } from '../api/clients'
 import { TicketFields } from '../inbox/TicketFields'
 import { PrioritySelect, ReminderControl } from '../inbox/TicketReminder'
+import { TicketTags } from '../inbox/TicketTags'
 import { ticketsApi, type OperatorMessage, type TicketDetails, type TicketStatus, type TicketSummary } from '../api/tickets'
 import { useAuth } from '../auth/AuthContext'
 import { AliasModal } from '../inbox/AliasModal'
@@ -142,10 +143,10 @@ export function RequestPage() {
             <TicketFields ticketId={ticket.id} inline />
           </div>
           <div className="request-tags">
-            <Space>
+            <div className="request-tags-edit">
               <Typography.Text type="secondary">{t('requests.tags')}:</Typography.Text>
-              <SoonTag />
-            </Space>
+              <TicketTags ticket={ticket} size="small" />
+            </div>
             <Space>
               <Tooltip title={`${t('requests.copy')} · ${t('common.comingSoon')}`}>
                 <Button size="small" icon={<CopyOutlined />} disabled />

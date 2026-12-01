@@ -34,6 +34,13 @@ export interface TicketSummary {
   priority: TicketPriority
   /** Напоминание: в это время запрос, ждущий клиента, вернётся в работу. */
   reminderAt: string | null
+  /** Теги по алфавиту. */
+  tags: TagChoice[] | null
+}
+
+export interface TagChoice {
+  id: string
+  name: string
 }
 
 export interface GroupOption {
@@ -107,6 +114,8 @@ export interface TicketFilter {
   createdFrom?: string
   updatedFrom?: string
   priorities?: TicketPriority[]
+  /** id тегов: запросы хотя бы с одним из них. */
+  tags?: string[]
 }
 
 export const ticketsApi = {
@@ -114,6 +123,7 @@ export const ticketsApi = {
     const params = new URLSearchParams({ page: String(page), pageSize: String(pageSize) })
     for (const s of f.statuses ?? []) params.append('status', s)
     for (const p of f.priorities ?? []) params.append('priority', p)
+    for (const tag of f.tags ?? []) params.append('tag', tag)
     for (const key of ['channel', 'assignee', 'groupId', 'siteId', 'clientId', 'search', 'createdFrom', 'updatedFrom'] as const)
       if (f[key]) params.set(key, f[key])
     return api<{ items: TicketSummary[]; total: number }>(`/api/tickets/search?${params}`)
@@ -128,6 +138,11 @@ export const ticketsApi = {
   /** null — снять напоминание. */
   setReminder: (id: string, at: string | null) =>
     api<TicketSummary>(`/api/tickets/${id}/reminder`, { method: 'PUT', body: JSON.stringify({ at }) }),
+  /** Все теги: для выбора в карточке, фильтре и правилах. */
+  tags: () => api<TagChoice[]>('/api/tickets/tags'),
+  /** Теги запроса целиком, по именам: новые имена становятся тегами. */
+  setTags: (id: string, tags: string[]) =>
+    api<TicketSummary>(`/api/tickets/${id}/tags`, { method: 'PUT', body: JSON.stringify({ tags }) }),
   setSubject: (id: string, subject: string | null) =>
     api<TicketSummary>(`/api/tickets/${id}/subject`, { method: 'PUT', body: JSON.stringify({ subject }) }),
   /** null — вернуть в очередь. */

@@ -34,6 +34,8 @@ public sealed record SetStatusRequest(OperatorStatus Status);
 
 public sealed record GroupRequest(string Name);
 
+public sealed record TagRequest(string Name);
+
 /// <summary>
 /// Виджет с кодом вставки. FileUrl — адрес опубликованного файла в S3 (если хранилище настроено),
 /// ButtonIconUrl — адрес своей картинки кнопки для предпросмотра.
@@ -207,6 +209,18 @@ internal static class SettingsEndpoints
         settings.MapDelete("/groups/{id:guid}", async (Guid id, UserAdminService service, CancellationToken ct) =>
         {
             await service.DeleteGroupAsync(id, ct);
+            return Results.NoContent();
+        });
+
+        // Теги: справочник. Ставят теги тикетам сотрудники (карточка) и правила.
+        settings.MapGet("/tags", (Relayo.Core.Tags.TagService service, CancellationToken ct) => service.ListAsync(ct));
+        settings.MapPost("/tags", (TagRequest r, Relayo.Core.Tags.TagService service, CancellationToken ct) =>
+            service.CreateAsync(r.Name, ct));
+        settings.MapPut("/tags/{id:guid}", (Guid id, TagRequest r, Relayo.Core.Tags.TagService service, CancellationToken ct) =>
+            service.RenameAsync(id, r.Name, ct));
+        settings.MapDelete("/tags/{id:guid}", async (Guid id, Relayo.Core.Tags.TagService service, CancellationToken ct) =>
+        {
+            await service.DeleteAsync(id, ct);
             return Results.NoContent();
         });
 

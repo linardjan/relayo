@@ -231,6 +231,13 @@ export interface UserProfileInput {
   defaultGroupId?: string | null
 }
 
+export interface TagItem {
+  id: string
+  name: string
+  ticketCount: number
+  createdAt: string
+}
+
 export interface AgentGroup {
   id: string
   name: string
@@ -350,5 +357,9 @@ export const settingsApi = {
   createGroup: (name: string) => api<AgentGroup>('/api/settings/groups', json('POST', { name })),
   renameGroup: (id: string, name: string) => api<AgentGroup>(`/api/settings/groups/${id}`, json('PUT', { name })),
   deleteGroup: (id: string) => api<void>(`/api/settings/groups/${id}`, json('DELETE')),
+  tags: () => api<TagItem[]>('/api/settings/tags'),
+  createTag: (name: string) => api<TagItem>('/api/settings/tags', json('POST', { name })),
+  renameTag: (id: string, name: string) => api<TagItem>(`/api/settings/tags/${id}`, json('PUT', { name })),
+  deleteTag: (id: string) => api<void>(`/api/settings/tags/${id}`, json('DELETE')),
   setPassword: (id: string, password: string) => api<void>(`/api/settings/users/${id}/password`, json('POST', { password })),
 }

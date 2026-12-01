@@ -22,6 +22,8 @@ public enum RuleValueKind
     Priority,
     /// <summary>Когда напомнить (<see cref="Conversations.ReminderSchedule"/>): «after:минуты» или «at:ЧЧ:ММ».</summary>
     Reminder,
+    /// <summary>Тег (<see cref="Tags.Tag"/>): id.</summary>
+    Tag,
 }
 
 public sealed record RuleTriggerType(string Type, bool HasMinutes);
@@ -45,6 +47,9 @@ public static class RuleCatalog
     /// <summary>Пришло время напоминания: тикет вернулся в работу.</summary>
     public const string ReminderFired = "reminder_fired";
 
+    /// <summary>Сотрудник или правило добавили или убрали теги тикета.</summary>
+    public const string TagsChanged = "tags_changed";
+
     public static readonly IReadOnlyList<RuleTriggerType> Triggers =
     [
         new("client_message", false),
@@ -58,6 +63,7 @@ public static class RuleCatalog
         new(FieldChanged, false),
         new(PriorityChanged, false),
         new(ReminderFired, false),
+        new(TagsChanged, false),
         // Таймеры: «оператор не ответил за N минут» (п. 2.1 ТЗ, отложенные сообщения Wolverine).
         new("no_operator_reply", true),
         new("no_client_reply", true),
@@ -75,6 +81,8 @@ public static class RuleCatalog
         new("group", Equality, RuleValueKind.Group),
         new("priority", Equality, RuleValueKind.Priority),
         new("has_reminder", ["eq"], RuleValueKind.Boolean),
+        // «eq» — тег у тикета есть, «neq» — нет.
+        new("tag", Equality, RuleValueKind.Tag),
         new("client_verified", ["eq"], RuleValueKind.Boolean),
         new("message_text", ["contains", "not_contains", "eq", "neq", "regex"], RuleValueKind.Text),
         new("client_locale", Equality, RuleValueKind.Text),
@@ -107,5 +115,7 @@ public static class RuleCatalog
         // Напоминание: заменяет прежнее; когда время придёт, тикет вернётся в работу (событие reminder_fired).
         new("set_reminder", RuleValueKind.Reminder),
         new("clear_reminder", RuleValueKind.None),
+        new("add_tag", RuleValueKind.Tag),
+        new("remove_tag", RuleValueKind.Tag),
     ];
 }

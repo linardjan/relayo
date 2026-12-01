@@ -41,7 +41,7 @@ export const menu: MenuNode[] = [
   { key: '/search', label: 'nav.search', icon: <SearchOutlined /> },
   { key: '/', label: 'nav.inbox', icon: <MessageOutlined />, ready: true, accent: true },
   { key: '/requests', label: 'nav.requests', icon: <MailOutlined />, ready: true, accent: true },
-  { key: '/tags', label: 'nav.tags', icon: <TagOutlined /> },
+  { key: '/tags', label: 'nav.tags', icon: <TagOutlined />, roles: admin, ready: true },
   {
     key: 'group:clients',
     label: 'nav.clients',
