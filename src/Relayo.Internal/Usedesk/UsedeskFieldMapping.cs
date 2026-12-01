@@ -63,15 +63,22 @@ public static class UsedeskFieldMapping
         var any = new List<RuleCondition>();
         var skipped = new List<string>();
         var notes = new List<string>();
+        var anyAlwaysMet = false;
         foreach (var c in f.Conditions)
         {
             var (condition, problem) = UsedeskRuleMapping.Condition(
                 new UsedeskTriggerCondition(c.Boolean, c.Target, null, c.Condition, c.Value), lookups, notes);
-            if (condition is null)
-                skipped.Add("Display " + char.ToLowerInvariant(problem![0]) + problem[1..]);
-            else
-                (c.Boolean.Trim().Equals("or", StringComparison.OrdinalIgnoreCase) ? any : all).Add(condition);
+            var or = c.Boolean.Trim().Equals("or", StringComparison.OrdinalIgnoreCase);
+            if (condition is not null)
+                (or ? any : all).Add(condition);
+            else if (problem is not null)
+                skipped.Add("Display " + char.ToLowerInvariant(problem[0]) + problem[1..]);
+            // Условие без значения выполнено всегда (как в правилах Usedesk).
+            else if (or)
+                anyAlwaysMet = true;
         }
+        if (anyAlwaysMet)
+            any.Clear();
         return (new TicketFieldConditions(all, any), skipped);
     }
 

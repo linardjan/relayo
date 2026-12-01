@@ -8,6 +8,7 @@ import { ticketsApi, type TicketDetails } from '../api/tickets'
 import { errorText } from '../settings/errors'
 import { ClientStatusTag } from '../clients/ClientStatusTag'
 import { TicketFields } from './TicketFields'
+import { PrioritySelect, ReminderControl } from './TicketReminder'
 import { formatDateTime } from '../format'
 import { statusColor } from './status'
 import { ChannelIcon, PersonAvatar } from './visuals'
@@ -164,6 +165,12 @@ function TicketSection({ details }: { details: TicketDetails }) {
           options={(groups.data ?? []).map((g) => ({ value: g.id, label: g.name }))}
           onChange={(value?: string) => setGroup.mutate(value ?? null)}
         />
+      </Descriptions.Item>
+      <Descriptions.Item label={t('ticket.priorityLabel')}>
+        <PrioritySelect ticket={ticket} size="small" />
+      </Descriptions.Item>
+      <Descriptions.Item label={t('ticket.reminder')}>
+        <ReminderControl ticket={ticket} size="small" />
       </Descriptions.Item>
       {ticket.subject && <Descriptions.Item label={t('ticket.subject')}>{ticket.subject}</Descriptions.Item>}
       {ticket.source === 'Usedesk' && (

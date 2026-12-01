@@ -8,6 +8,15 @@ public enum TicketStatus
     Closed,
 }
 
+/// <summary>Приоритет запроса — те же четыре, что в Usedesk (low, medium, urgent, extreme).</summary>
+public enum TicketPriority
+{
+    Low,
+    Medium,
+    Urgent,
+    Extreme,
+}
+
 /// <summary>Откуда тикет: создан в Relayo или перенесён из Usedesk.</summary>
 public enum TicketSource
 {
@@ -71,6 +80,14 @@ public sealed class Ticket
 
     /// <summary>Группа (отдел), в очереди которой тикет.</summary>
     public Guid? GroupId { get; private set; }
+
+    public TicketPriority Priority { get; private set; } = TicketPriority.Medium;
+
+    /// <summary>
+    /// Напоминание: в это время тикет, ждущий клиента, возвращается в работу, а правила получают событие
+    /// «переоткрыт напоминанием». У закрытого тикета напоминания нет.
+    /// </summary>
+    public DateTimeOffset? ReminderAt { get; private set; }
 
     public List<Chat> Chats { get; private set; } = [];
 
@@ -141,6 +158,8 @@ public sealed class Ticket
 
     public void Close(DateTimeOffset now)
     {
+        // Закрытый запрос не переоткрывается (п. 3.2 ТЗ), напоминать о нём нечего.
+        ReminderAt = null;
         Status = TicketStatus.Closed;
         ClosedAt = now;
         UpdatedAt = now;
@@ -158,6 +177,42 @@ public sealed class Ticket
     {
         GroupId = groupId;
         UpdatedAt = now;
+    }
+
+    public void SetPriority(TicketPriority priority, DateTimeOffset now)
+    {
+        if (!Enum.IsDefined(priority))
+            throw new DomainException(ErrorCodes.InvalidInput, "Unknown priority");
+        Priority = priority;
+        UpdatedAt = now;
+    }
+
+    /// <summary>Поставить напоминание (заменяет прежнее) или снять (null). Закрытому тикету — нельзя.</summary>
+    public void SetReminder(DateTimeOffset? at, DateTimeOffset now)
+    {
+        if (at is not null && !IsOpen)
+            throw new DomainException(ErrorCodes.TicketClosed, "A closed ticket cannot have a reminder");
+        if (at is { } when && when <= now)
+            throw new DomainException(ErrorCodes.InvalidInput, "The reminder must be in the future");
+        ReminderAt = at;
+        UpdatedAt = now;
+    }
+
+    /// <summary>
+    /// Время напоминания пришло: оно снимается, а тикет, ждущий клиента, возвращается в работу. false — напоминания
+    /// уже нет, его перенесли на потом или тикет закрыт: тогда ничего не происходит.
+    /// </summary>
+    public bool FireReminder(DateTimeOffset now)
+    {
+        if (ReminderAt is not { } at || at > now)
+            return false;
+        ReminderAt = null;
+        if (!IsOpen)
+            return false;
+        if (Status == TicketStatus.WaitingClient)
+            Status = AssigneeId is null ? TicketStatus.New : TicketStatus.InProgress;
+        UpdatedAt = now;
+        return true;
     }
 
     /// <summary>В тикет перенесены чаты другого тикета: превью берётся из более свежего.</summary>

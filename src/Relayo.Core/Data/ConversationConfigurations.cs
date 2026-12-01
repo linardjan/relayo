@@ -134,6 +134,7 @@ internal sealed class TicketConfiguration : IEntityTypeConfiguration<Ticket>
         b.Property(t => t.Subject).HasMaxLength(Ticket.SubjectMaxLength);
         b.Property(t => t.Source).HasConversion<string>().HasMaxLength(16);
         b.Property(t => t.SourceChannel).HasMaxLength(Ticket.SourceChannelMaxLength);
+        b.Property(t => t.Priority).HasConversion<string>().HasMaxLength(16);
         b.HasOne<Users.AgentGroup>().WithMany().HasForeignKey(t => t.GroupId).OnDelete(DeleteBehavior.SetNull);
         b.Ignore(t => t.IsOpen);
         b.HasIndex(t => new { t.ClientId, t.Status });

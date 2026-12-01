@@ -50,7 +50,8 @@ public sealed class RuleContextLoader(RelayoDbContext db)
 
         return new TicketRuleContext(
             new RuleContext(lastClient?.Channel, channelKey, client.SiteId, ticket.Status, ticket.AssigneeId,
-                client.IsVerified, (eventMessage ?? lastClient)?.Text, client.Locale, ticket.GroupId, fields),
+                client.IsVerified, (eventMessage ?? lastClient)?.Text, client.Locale, ticket.GroupId, fields,
+                ticket.Priority, ticket.ReminderAt is not null),
             (eventMessage ?? lastClient)?.ChatId,
             client.DisplayName ?? client.ExternalClientId,
             alias);

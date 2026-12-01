@@ -107,6 +107,12 @@ internal static class SettingsEndpoints
         settings.MapGet("/channels/counts", (SiteSettingsService service, CancellationToken ct) =>
             service.CountOpenTicketsAsync(ct));
 
+        // Компания: часовой пояс (напоминания «в 09:00», потом рабочее время и SLA)
+        settings.MapGet("/company", (Relayo.Core.Company.CompanySettingsService service, CancellationToken ct) =>
+            service.GetAsync(ct));
+        settings.MapPut("/company", (Relayo.Core.Company.CompanySettingsInput input,
+            Relayo.Core.Company.CompanySettingsService service, CancellationToken ct) => service.UpdateAsync(input, ct));
+
         // Active Directory (LDAP)
         settings.MapGet("/ldap", (DirectoryService service, CancellationToken ct) => service.GetAsync(ct));
         settings.MapPut("/ldap", (LdapSettingsInput input, DirectoryService service, CancellationToken ct) =>

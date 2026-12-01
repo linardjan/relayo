@@ -157,6 +157,7 @@ builder.Host.UseWolverine(opts =>
     // Правила: события и таймеры «не ответил N минут» (отложенные сообщения хранятся в БД).
     opts.PublishMessage<RuleEventOccurred>().ToLocalQueue(AutomationEvents.QueueName);
     opts.PublishMessage<RuleTimerElapsed>().ToLocalQueue(AutomationEvents.QueueName);
+    opts.PublishMessage<TicketReminderDue>().ToLocalQueue(AutomationEvents.QueueName);
     opts.LocalQueue(AutomationEvents.QueueName).UseDurableInbox().MaximumParallelMessages(4);
     // HTTP-запросы правил: после срабатывания, durable; 5xx и 429 — повтор с паузой, затем очередь ошибок.
     opts.PublishMessage<SendRuleHttpRequest>().ToLocalQueue(RuleHttpRequestHandler.QueueName);

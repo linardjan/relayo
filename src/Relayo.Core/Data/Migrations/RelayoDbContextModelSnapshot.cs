@@ -94,6 +94,10 @@ namespace Relayo.Core.Data.Migrations
                         .HasColumnType("bit")
                         .HasColumnName("ignore_html");
 
+                    b.Property<bool>("IgnoreRuleChanges")
+                        .HasColumnType("bit")
+                        .HasColumnName("ignore_rule_changes");
+
                     b.Property<bool>("IsEnabled")
                         .HasColumnType("bit")
                         .HasColumnName("is_enabled");
@@ -801,6 +805,31 @@ namespace Relayo.Core.Data.Migrations
                     b.ToTable("client_identities", (string)null);
                 });
 
+            modelBuilder.Entity("Relayo.Core.Company.CompanySettings", b =>
+                {
+                    b.Property<int>("Id")
+                        .HasColumnType("int")
+                        .HasColumnName("id");
+
+                    b.Property<string>("TimeZone")
+                        .IsRequired()
+                        .HasMaxLength(64)
+                        .HasColumnType("nvarchar(64)")
+                        .HasColumnName("time_zone");
+
+                    b.Property<DateTimeOffset>("UpdatedAt")
+                        .HasColumnType("datetimeoffset")
+                        .HasColumnName("updated_at");
+
+                    b.HasKey("Id")
+                        .HasName("pk_company_settings");
+
+                    b.ToTable("company_settings", null, t =>
+                        {
+                            t.HasCheckConstraint("ck_company_settings_singleton", "id = 1");
+                        });
+                });
+
             modelBuilder.Entity("Relayo.Core.Conversations.Chat", b =>
                 {
                     b.Property<Guid>("Id")
@@ -986,6 +1015,16 @@ namespace Relayo.Core.Data.Migrations
                         .HasColumnName("number");
 
                     SqlServerPropertyBuilderExtensions.UseIdentityColumn(b.Property<long>("Number"));
+
+                    b.Property<string>("Priority")
+                        .IsRequired()
+                        .HasMaxLength(16)
+                        .HasColumnType("nvarchar(16)")
+                        .HasColumnName("priority");
+
+                    b.Property<DateTimeOffset?>("ReminderAt")
+                        .HasColumnType("datetimeoffset")
+                        .HasColumnName("reminder_at");
 
                     b.Property<string>("Source")
                         .IsRequired()

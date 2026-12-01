@@ -4,6 +4,8 @@ export type TicketStatus = 'New' | 'InProgress' | 'WaitingClient' | 'Closed'
 export type MessageAuthor = 'Client' | 'Operator' | 'System'
 export type Channel = 'Widget' | 'Telegram' | 'WhatsApp'
 export type TicketSource = 'Relayo' | 'Usedesk'
+export type TicketPriority = 'Low' | 'Medium' | 'Urgent' | 'Extreme'
+export const PRIORITIES: TicketPriority[] = ['Low', 'Medium', 'Urgent', 'Extreme']
 /** Internal — заметка: её видят только сотрудники. */
 export type MessageVisibility = 'Public' | 'Internal'
 
@@ -29,6 +31,9 @@ export interface TicketSummary {
   sourceChannel: string | null
   groupId: string | null
   groupName: string | null
+  priority: TicketPriority
+  /** Напоминание: в это время запрос, ждущий клиента, вернётся в работу. */
+  reminderAt: string | null
 }
 
 export interface GroupOption {
@@ -101,12 +106,14 @@ export interface TicketFilter {
   search?: string
   createdFrom?: string
   updatedFrom?: string
+  priorities?: TicketPriority[]
 }
 
 export const ticketsApi = {
   search: (f: TicketFilter, page: number, pageSize: number) => {
     const params = new URLSearchParams({ page: String(page), pageSize: String(pageSize) })
     for (const s of f.statuses ?? []) params.append('status', s)
+    for (const p of f.priorities ?? []) params.append('priority', p)
     for (const key of ['channel', 'assignee', 'groupId', 'siteId', 'clientId', 'search', 'createdFrom', 'updatedFrom'] as const)
       if (f[key]) params.set(key, f[key])
     return api<{ items: TicketSummary[]; total: number }>(`/api/tickets/search?${params}`)
@@ -116,6 +123,11 @@ export const ticketsApi = {
   takeNext: () => api<TicketSummary | undefined>('/api/tickets/take-next', { method: 'POST' }),
   setStatus: (id: string, status: TicketStatus) =>
     api<TicketSummary>(`/api/tickets/${id}/status`, { method: 'PUT', body: JSON.stringify({ status }) }),
+  setPriority: (id: string, priority: TicketPriority) =>
+    api<TicketSummary>(`/api/tickets/${id}/priority`, { method: 'PUT', body: JSON.stringify({ priority }) }),
+  /** null — снять напоминание. */
+  setReminder: (id: string, at: string | null) =>
+    api<TicketSummary>(`/api/tickets/${id}/reminder`, { method: 'PUT', body: JSON.stringify({ at }) }),
   setSubject: (id: string, subject: string | null) =>
     api<TicketSummary>(`/api/tickets/${id}/subject`, { method: 'PUT', body: JSON.stringify({ subject }) }),
   /** null — вернуть в очередь. */

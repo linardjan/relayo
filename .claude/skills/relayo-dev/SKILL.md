@@ -70,6 +70,8 @@ Internal применяет миграции и DevSeed при старте; Pub
 | Правила: движок, таймеры, лимиты, журнал | `node tools/checks/engine.cjs` |
 | Клиенты: карточка, аватар в S3, поиск, удаление | `node tools/checks/clients.cjs` |
 | Запросы: фильтры, тема, статус, назначение, «Взять запрос» | `node tools/checks/requests.cjs` |
+| Приоритет, напоминания (срабатывание, правила), часовой пояс компании | `node tools/checks/reminders.cjs` |
+| Цепочки правил: изменения от правил, защита от зацикливания, «не запускать от других правил» | `node tools/checks/chains.cjs` |
 | Почтовый канал: настройки и проверка входа на поддельные IMAP/SMTP | `node tools/checks/email.cjs` |
 | Импорт из Usedesk (тестовая MySQL: `docker compose --profile usedesk up -d usedesk-mysql`) | `node tools/checks/usedesk-import.cjs` |
 | Telegram (обновления подделываются через вебхук Public) | `node tools/checks/telegram.cjs` |

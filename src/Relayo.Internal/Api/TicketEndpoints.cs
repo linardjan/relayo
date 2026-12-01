@@ -23,6 +23,11 @@ public sealed record SetTicketStatusRequest(TicketStatus Status);
 
 public sealed record SetSubjectRequest(string? Subject);
 
+public sealed record SetPriorityRequest(TicketPriority Priority);
+
+/// <param name="At">Когда напомнить; null — снять напоминание.</param>
+public sealed record SetReminderRequest(DateTimeOffset? At);
+
 /// <param name="Value">id варианта, текст или «true» / «false» у флажка; пусто — стереть.</param>
 public sealed record SetFieldValueRequest(string? Value);
 
@@ -42,9 +47,9 @@ internal static class TicketEndpoints
         tickets.MapGet("/search", (TicketService service, ClaimsPrincipal user, [FromQuery] TicketStatus[]? status,
                 Channel? channel, string? assignee, Guid? groupId, Guid? siteId, Guid? clientId, string? search,
                 DateTimeOffset? createdFrom, DateTimeOffset? createdTo, DateTimeOffset? updatedFrom, DateTimeOffset? updatedTo,
-                int? page, int? pageSize, CancellationToken ct) =>
+                [FromQuery] TicketPriority[]? priority, int? page, int? pageSize, CancellationToken ct) =>
             service.SearchAsync(new TicketFilter(status, channel, assignee, groupId, siteId, clientId, search, createdFrom,
-                createdTo, updatedFrom, updatedTo), UserId(user), page ?? 1, pageSize ?? 25, ct));
+                createdTo, updatedFrom, updatedTo, priority), UserId(user), page ?? 1, pageSize ?? 25, ct));
 
         tickets.MapGet("/agents", (TicketService service, CancellationToken ct) => service.ListAgentsAsync(ct));
 
@@ -143,6 +148,29 @@ internal static class TicketEndpoints
             OperatorNotifier operators, CancellationToken ct) =>
         {
             var summary = await service.SetSubjectAsync(id, request.Subject, ct);
+            await operators.TicketChangedAsync(summary);
+            return summary;
+        });
+
+        tickets.MapPut("/{id:guid}/priority", async (Guid id, SetPriorityRequest request, TicketService service,
+            OperatorNotifier operators, AutomationEvents automation, CancellationToken ct) =>
+        {
+            var (summary, changed) = await service.SetPriorityAsync(id, request.Priority, ct);
+            if (changed)
+            {
+                await operators.TicketChangedAsync(summary);
+                await automation.PriorityChangedAsync(id);
+            }
+            return summary;
+        });
+
+        // Напоминание: в это время тикет, ждущий клиента, вернётся в работу (TicketReminderDue).
+        tickets.MapPut("/{id:guid}/reminder", async (Guid id, SetReminderRequest request, TicketService service,
+            OperatorNotifier operators, AutomationEvents automation, CancellationToken ct) =>
+        {
+            var summary = await service.SetReminderAsync(id, request.At, ct);
+            if (summary.ReminderAt is { } at)
+                await automation.ScheduleReminderAsync(id, at);
             await operators.TicketChangedAsync(summary);
             return summary;
         });

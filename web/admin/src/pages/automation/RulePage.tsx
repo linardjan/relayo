@@ -1,4 +1,5 @@
-import { Alert, App as AntApp, Button, Checkbox, Collapse, Empty, Form, Input, InputNumber, Popconfirm, Select, Space, Spin, Typography } from 'antd'
+import { Alert, App as AntApp, Button, Checkbox, Collapse, Empty, Form, Input, InputNumber, Popconfirm, Select, Space, Spin, TimePicker, Typography } from 'antd'
+import dayjs from 'dayjs'
 import { MinusOutlined, PlusOutlined } from '@ant-design/icons'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useEffect, useState } from 'react'
@@ -21,6 +22,7 @@ import {
 } from '../../api/automation'
 import { fieldsApi, type TicketField } from '../../api/fields'
 import { settingsApi } from '../../api/settings'
+import { PRIORITIES } from '../../api/tickets'
 import { formatDateTime } from '../../format'
 import { Page, SectionCard } from '../../layout/Page'
 import { errorText } from '../../settings/errors'
@@ -33,6 +35,7 @@ const blank: RuleInput = {
   useWordForms: false,
   ignoreHtml: true,
   stopProcessing: false,
+  ignoreRuleChanges: false,
   definition: { whenAll: [{ type: 'client_message' }], whenAny: [], whatAll: [], whatAny: [], actions: [{ type: 'send_message', value: '' }] },
 }
 
@@ -118,6 +121,9 @@ export function RulePage() {
               </Checkbox>
               <Checkbox checked={draft.stopProcessing} onChange={(e) => set({ stopProcessing: e.target.checked })}>
                 {t('rules.stopProcessing')}
+              </Checkbox>
+              <Checkbox checked={draft.ignoreRuleChanges} onChange={(e) => set({ ignoreRuleChanges: e.target.checked })}>
+                {t('rules.ignoreRuleChanges')}
               </Checkbox>
               <Checkbox checked={draft.useWordForms} onChange={(e) => set({ useWordForms: e.target.checked })}>
                 {t('rules.useWordForms')}
@@ -371,6 +377,8 @@ function ActionEditor({ action, onChange }: { action: RuleAction; onChange: (a: 
         </div>
       ) : kind === 'None' ? (
         <span />
+      ) : kind === 'Reminder' ? (
+        <ReminderEditor value={action.value ?? null} onChange={(value) => onChange({ ...action, value })} />
       ) : kind === 'Http' ? (
         <HttpRequestEditor value={action.value ?? null} onChange={(value) => onChange({ ...action, value })} />
       ) : kind === 'TicketField' ? (
@@ -385,6 +393,69 @@ function ActionEditor({ action, onChange }: { action: RuleAction; onChange: (a: 
         <ValueInput kind={kind} value={action.value ?? null} onChange={(value) => onChange({ ...action, value })} allowNone={action.type === 'set_group'} />
       )}
     </>
+  )
+}
+
+const minutesPer = { minutes: 1, hours: 60, days: 1440 } as const
+type ReminderUnit = keyof typeof minutesPer
+
+/**
+ * Когда напомнить: «через N минут / часов / дней» (after:минуты) или «в ЧЧ:ММ» (at:ЧЧ:ММ) — ближайшее такое время
+ * по часовому поясу компании.
+ */
+function ReminderEditor({ value, onChange }: { value: string | null; onChange: (v: string) => void }) {
+  const { t } = useTranslation()
+  const at = value?.startsWith('at:') ? value.slice(3) : null
+  const total = value?.startsWith('after:') ? Number(value.slice(6)) : null
+  const [unit, setUnit] = useState<ReminderUnit>(() =>
+    total && total % 1440 === 0 ? 'days' : total && total % 60 === 0 ? 'hours' : total ? 'minutes' : 'hours',
+  )
+  const amount = total ? total / minutesPer[unit] : null
+  return (
+    <div className="rule-message">
+      <Space wrap>
+        <Select
+          value={at !== null ? 'at' : 'after'}
+          onChange={(mode) => onChange(mode === 'at' ? 'at:09:00' : `after:${minutesPer[unit]}`)}
+          options={[
+            { value: 'after', label: t('rules.reminderAfter') },
+            { value: 'at', label: t('rules.reminderAt') },
+          ]}
+          style={{ width: 120 }}
+        />
+        {at !== null ? (
+          <TimePicker
+            format="HH:mm"
+            minuteStep={5}
+            allowClear={false}
+            needConfirm={false}
+            value={dayjs().startOf('day').hour(Number(at.slice(0, 2))).minute(Number(at.slice(3, 5)))}
+            onChange={(v) => v && onChange(`at:${v.format('HH:mm')}`)}
+          />
+        ) : (
+          <Space.Compact>
+            <InputNumber
+              min={1}
+              value={amount ?? undefined}
+              onChange={(v) => v && onChange(`after:${Math.round(v * minutesPer[unit])}`)}
+              style={{ width: 100 }}
+            />
+            <Select
+              value={unit}
+              onChange={(u: ReminderUnit) => {
+                setUnit(u)
+                if (amount) onChange(`after:${Math.round(amount * minutesPer[u])}`)
+              }}
+              options={(Object.keys(minutesPer) as ReminderUnit[]).map((u) => ({ value: u, label: t(`rules.units.${u}`) }))}
+              style={{ width: 110 }}
+            />
+          </Space.Compact>
+        )}
+      </Space>
+      <Typography.Text type="secondary" style={{ fontSize: 12 }}>
+        {t(at !== null ? 'rules.reminderAtHelp' : 'rules.reminderHelp')}
+      </Typography.Text>
+    </div>
   )
 }
 
@@ -555,6 +626,8 @@ function ValueInput({
           ]}
         />
       )
+    case 'Priority':
+      return select(PRIORITIES.map((p) => ({ value: p, label: t(`ticket.priority.${p}`) })))
     case 'Boolean':
       return select([
         { value: 'true', label: t('rules.yes') },

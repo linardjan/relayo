@@ -53,6 +53,8 @@ public sealed class RelayoDbContext(DbContextOptions<RelayoDbContext> options) :
 
     public DbSet<LdapSettings> LdapSettings => Set<LdapSettings>();
 
+    public DbSet<Company.CompanySettings> CompanySettings => Set<Company.CompanySettings>();
+
     public DbSet<Rule> Rules => Set<Rule>();
 
     public DbSet<RuleRevision> RuleRevisions => Set<RuleRevision>();

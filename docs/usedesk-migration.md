@@ -94,7 +94,8 @@ CSAT и ботов. Импорт можно запускать повторно:
 | `group` | `group_id` | Через `agent_groups.usedesk_id` (2.11) |
 | `email_channel_id` | — | Канал Usedesk → наш виджет / бот / номер (раздел 2.7) |
 | `social_id` | `client_identities.external_id` | id клиента в мессенджере (чат Telegram, номер WhatsApp): ключ продолжения переписки |
-| `priority`, `type` | — | Переносить, только если ими пользовались (`tickets.priority`) |
+| `priority` | `priority` | **Столбец есть** (01.12.2026): `low`/`medium`/`urgent`/`extreme` → `Low`…`Extreme`, пусто — `Medium`. Перенос со значениями тикетов — вместе с программой импорта тикетов |
+| `type` | — | Переносить, только если им пользовались |
 | `published_at` | `created_at` | Нулевая дата → дата первого сообщения |
 | `last_updated_at` | `updated_at` | По нему догрузка (индекс `company_id, last_updated_at`) |
 | `status_updated_at` | `closed_at` | Для закрытых |
@@ -424,7 +425,8 @@ WhatsApp.
 | `last_updated_at` | — | По времени: N без изменений тикета. **Добавить** таймер |
 | `last_client_commented_at` | `no_operator_reply` | По времени от последнего сообщения клиента. Совпадает с нашим, если в условиях «последнее сообщение — от клиента»; иначе нужен отдельный таймер |
 | `last_user_commented_at` | `no_client_reply` | По времени от последнего ответа сотрудника — то же |
-| `reminder_run`, `time_until_reminder` | — | Напоминания. Нет — не переносим |
+| `reminder_run` | `reminder_fired` | **Сделано**: напоминание сработало (без условия по времени) |
+| `time_until_reminder`, `reminder` | — | За N до напоминания — **нет**, правило выключенным |
 | `sla_before_next_fail`, `sla_after_last_fail` | — | N до / после нарушения SLA. Нет SLA — не переносим |
 
 **Что меняется или как сравнивается (`condition`)**
@@ -434,8 +436,8 @@ WhatsApp.
 | `status_id` | `ticket_changed` | id статуса → id статуса | `status_changed` + условие `status` = новый; прежний статус — **нет** (см. `ticket_changed`). Новый — закрытый статус → `ticket_closed` |
 | `assignee_id` | `ticket_changed` | id сотрудника → id сотрудника | `ticket_assigned` + условие `assignee`; прежний сотрудник — **нет** |
 | `tags` | `ticket_changed` | тег | Нет тегов |
-| `priority` | `ticket_changed` | приоритет | Нет приоритета |
-| `ticket_field__N` | `ticket_changed` | id варианта → id варианта (или текст) | **Сделано**: событие `ticket_field_changed` с полем; «стало X» — условием `ticket_field` = X (если событие одно); «было X» — **нет**. Наше событие — только когда поле меняет сотрудник, не правило. В событиях встречаются поля 6, 9, 10, 11, 19–21, 26, 28, 29, 31–35, 41, 42, 51, 53, 75, 84–86, 89, 92, 97, 114, 116, 119, 123, 128, 129, 133, 134, 141–151, 162, 195 |
+| `priority` | `ticket_changed` | приоритет | **Сделано**: `priority_changed` (меняет сотрудник или правило) + условие `priority` = новый; «было X» — нет |
+| `ticket_field__N` | `ticket_changed` | id варианта → id варианта (или текст) | **Сделано**: событие `ticket_field_changed` с полем; «стало X» — условием `ticket_field` = X (если событие одно); «было X» — **нет**. Событие — когда поле меняет сотрудник или другое правило (цепочка). В событиях встречаются поля 6, 9, 10, 11, 19–21, 26, 28, 29, 31–35, 41, 42, 51, 53, 75, 84–86, 89, 92, 97, 114, 116, 119, 123, 128, 129, 133, 134, 141–151, 162, 195 |
 | `datetime_more_than`, `datetime_less_than` | `published_at`, `last_updated_at`, `last_client_commented_at`, `last_user_commented_at` | интервал (`15м`, `12ч`, `1d`) | Таймер: `more_than` — «прошло больше N» → наш таймер с `Minutes` = N. `less_than` — «прошло меньше N»: у нас таймеров «меньше» нет — это условие, а не событие; добавить по необходимости |
 | `datetime_time_range` | те же | `09:00 - 18:00` | Время события в диапазоне суток — **нет**, условие «время суток» |
 | `datetime_day_of_week` | те же | `Wednesday` | **Нет**, условие «день недели» |
@@ -443,7 +445,7 @@ WhatsApp.
 | `datetime_working_time` | те же | `working_time`, `not_working_time` | Рабочее время компании: «сообщение клиента в нерабочее время» → `out_of_hours_message`; прочее — **нет**, условие «рабочее время» (п. 3.5, 3.6 ТЗ) |
 | `datetime_group_working_time` | те же | `group-N` | Рабочее время группы (`user_groups.custom_working_time`) — **нет**, вместе с рабочим временем групп |
 | `sla_calendar_less`, `sla_calendar_more`, `sla_working_time_more` | `sla_before_next_fail`, `sla_after_last_fail` | интервал | Нет SLA — не переносим |
-| `reminder_calendar_less` | `time_until_reminder`, `reminder_run` | интервал | Нет напоминаний — не переносим |
+| `reminder_calendar_less` | `time_until_reminder`, `reminder_run` | интервал | Сколько осталось до напоминания — **нет**, правило выключенным |
 
 Пары `target × condition` выведены по смыслу; у `message_from_*`, `always`, `trigger` `condition`, вероятно, тоже
 `datetime_*` (сообщение в рабочее время, в диапазоне суток) — проверить запросом «События» в разделе 9.
@@ -503,9 +505,9 @@ WhatsApp.
 | `agents_online_status` | `online_in_chats`, `offline_in_chats` | — | То же: «есть ли сотрудники в сети». Частично заменяется событием `out_of_hours_message` |
 | `tag` | `equals`, `not_equals` | — | Нет тегов («Coming soon»). Переносить вместе с тегами |
 | `ticket_field__N` | `ticket_field_equals`, `ticket_field_is_not_equal`, `text_*` | — | **Сделано**: условие `ticket_field` (`eq`, `neq`, у текста ещё `contains`, `not_contains`). `N` — `ticket_fields.usedesk_id`; значение списка — `ticket_field_options.usedesk_id`, `0` и пусто — «нет значения»; флажок — `1` / `0`. Поле не перенесено — правило выключенным («import Ticket fields first»). В нашей базе встречаются 26, 41, 29, 54, 51, 195, 86, 89, 55, 134, 122, 77, 116, 127, 123, 31, 6 |
-| `ticket_priority` | `ticket_priority_equals` | — | Нет приоритета (столбец 12 не добавлен). Только если пользуются |
+| `ticket_priority` | `ticket_priority_equals`, `ticket_priority_not_equals`, `ticket_priority_more`, `ticket_priority_less` | `priority` (`eq` / `neq`) | **Сделано** для «равно / не равно»; «выше / ниже» — нет, правило выключенным |
 | `sla_policy` | `equals`, `not_equals` | — | Нет SLA. Не переносим |
-| `reminder` | `yes`, `no` | — | Нет напоминаний. Не переносим |
+| `reminder`, `ticket_reminder` | `yes`, `no`; `reminder_calendar_*`, `reminder_working_time_*` | `has_reminder` | **Сделано** для «да / нет»; «до напоминания меньше / больше N» — нет |
 | `last_client_comment_cc_bcc` | `yes`, `no` (вероятно) | — | Копии писем (CC/BCC) — только почта. Не переносим, пока нет почтового канала |
 
 Сопоставление `condition` и `target` выше выведено из названий: точные пары — запрос в разделе 9. Значение
@@ -542,12 +544,13 @@ WhatsApp.
 | `client_vip` | `set_vip` | Есть (добавлено): `0` / пусто — снять пометку, иначе пометить |
 | `update_subject` | `set_subject` | **Сделано**: тема тикета, HTML → текст в одну строку, до 255 символов, переменные Relayo подставляются; переменные Usedesk без пары — правило выключенным |
 | `add_tags`, `delete_tags` | — | Нет тегов. Переносить вместе с тегами |
-| `ticket_field__N` | `set_ticket_field` | **Сделано**. `N` — id поля, как в условиях; `0` и пусто — стереть значение. В нашей базе: 55, 195, 41, 34, 51, 33, 32, 48, 16, 28, 66, 89, 122, 129, 77, 137, 138, 116, 8 |
-| `update_priority` | — | Нет приоритета |
+| `ticket_field__N` | `set_ticket_field` | **Сделано**. `N` — id поля, как в условиях; `0` и пусто — стереть значение. В нашей базе: 55, 195, 41, 34, 51, 33, 32, 48, 16, 28, 66, 89, 122, 129, 77, 137, 138, 116, 8; на проде (01.12.2026) ещё 151, 208, 211, 212, 215, 243, 246 |
+| `update_priority` | `set_priority` | **Сделано**: `low`, `medium`, `urgent`, `extreme` (на проде, все правила: 6 / 7 / 77 / 1) |
 | `update_type` | — | Тип тикета (вопрос, проблема…) — у нас нет. Не переносим, если не пользуются |
-| `update_company` | — | Компания клиента — у нас нет. Не переносим |
-| `update_sla_policy` | — | Нет SLA. Не переносим |
-| `reminders_add`, `reminders_clear` | — | Нет напоминаний. Не переносим |
+| `update_company` | — | Компания клиента — у нас нет. На проде значение — число (`22` — 23 правила, `431` — 1), а не JSON `{type, field, regexp}` из кода Usedesk: вероятно, id компании клиента |
+| `update_sla_policy` | — | Нет SLA. На проде значение — id политики (`8` — 39 правил, `2` — 20, `10` — 16, `6` — 13, ещё 42, 11, 23, 13), а не JSON `{sla_policy_id, sla_slot_id}` из кода Usedesk |
+| `reminders_add` | `set_reminder` | **Сделано**: `delay` → «через N» (`after:<минуты>`, до 30 дней), `time` → «в ЧЧ:ММ» (`at:ЧЧ:ММ`, ближайшее по часовому поясу компании). `date`, `repeat`, `day_of_week`, `next_day` — нет, правило выключенным; `comment` не переносится |
+| `reminders_clear` | `clear_reminder` | **Сделано** (значение пустое) |
 
 Группу назначает `update_assignee` со значением `group-N`: на проде так устроены **все** 110 включённых правил
 с этим действием (сотруднику напрямую не назначает ни одно).
@@ -561,10 +564,10 @@ WhatsApp.
 | `assign_free_agent_online` | 153 / 139 | Есть — `assign_least_busy` |
 | `update_assignee` | 110 / 110 | Есть — `set_group` |
 | `post_query` | 96 | Есть — `http_request`; 40 правил в API Usedesk — выключенными |
-| `update_sla_policy` | 87 | Нет SLA (не переносим) |
+| `update_sla_policy` | 87 | Нет SLA |
 | `ticket_field__N` | 66 (поле 137), 34 (195), 13 (211), 12 (138, 41), 11 (129), 10 (28, 16), остальные ≤ 4 | Есть |
 | `create_private_comment` | 48 | Есть |
-| `reminders_clear` / `reminders_add` | 33 / 22 | Нет напоминаний (не переносим) |
+| `reminders_clear` / `reminders_add` | 33 / 22 | Есть — `clear_reminder` / `set_reminder` |
 | `update_subject` | 32 | Есть — `set_subject` |
 | `delete_tags` | 32 | Нет — теги |
 | `update_company` | 24 | Нет компаний |
@@ -572,7 +575,7 @@ WhatsApp.
 | `create_comment` | 19 | Есть |
 | `get_query` | 18 | Есть — `http_request` (Telegram Bot API, через `TELEGRAM_PROXY_URL`) |
 | `send_csi_request` | 17 | Нет — опрос CSAT (не было в первом списке значений) |
-| `update_priority` | 16 | Нет приоритета |
+| `update_priority` | 16 | Есть — `set_priority` |
 | `assign_next_agent_online` | 11 / 9 | Есть — `assign_round_robin` |
 
 **Форматы `value` на проде** (30.11.2026):
@@ -592,11 +595,36 @@ WhatsApp.
 - Переменные в запросах: `{{ticket_id}}`, `{{client_id}}`, `{{client_name}}`, `{{user_name}}`, `{{user_email}}`,
   `{{user_position}}`, `{{ticket_field__N}}` (и `{ticket_id}` в одинарных скобках — в двух правилах). `user_*` —
   сотрудник (исполнитель). Ссылки на тикет в значениях ведут в Usedesk — при переносе заменить ссылкой на Relayo.
+- `reminders_add` (01.12.2026) — JSON двух видов: `{"value":"delay","offset":"12ч"}` — через интервал после
+  срабатывания (`12ч`, `3ч`, `15м`, `20м`, `13м`; в базе буквы записаны как `\u0447` / `\u043c`) и
+  `{"value":"time","offset":"09:00"}` — в ближайшие 09:00 по часовому поясу компании. `reminders_clear` — пустое
+  значение (39 правил). По коду Usedesk бывают ещё `date`, `repeat` (`repeat_every_day` / `repeat_every_hour`),
+  `day_of_week`, `next_day`, `comment` — на проде не видели (запрос ниже).
+- `user_message` (01.12.2026) — `{"users":["current_assignee"],"subject":"{{ticket_subject}}","message":"<p>Клиент ожидает
+  ответа больше 1 дня.</p>"}` (66 правил, ещё 8 — по-английски): уведомление **исполнителю**, не клиенту. Нужны
+  уведомления операторов.
 - `send_csi_request` — JSON `{"value": текст опроса, "comment_request_enabled": true, "comment_request_text": …}`,
   тексты на разных языках: опрос CSAT (п. 3.6 ТЗ), вместе с CSAT.
 
 Правило, у которого есть действие без пары в Relayo, переносится **выключенным**, как и с непереносимым условием:
 выполнить только часть действий хуже, чем не выполнить правило вовсе.
+
+#### Как Usedesk выполняет правила (по исходному коду, 01.12.2026)
+
+Описание устройства правил по коду Usedesk (Laravel) прислал пользователь. Что из него важно для переноса:
+
+| В Usedesk | В Relayo | Что делаем |
+|---|---|---|
+| Условие без значения (`-`, `__no_value__`, пусто) считается **выполненным** (`TriggerCondition::check`) | Пустое значение у нас — «нет группы», «не назначен», «поле пустое» | **Сделано**: при импорте такое условие пропускается (в «одном из условий» — вся группа считается выполненной), с пометкой. `0` — значение («без группы»), флаги «да / нет» и текст сообщения — как раньше |
+| Изменения, сделанные действиями правила, запускают вторую проверку правил (цепочки; одно правило — один раз за прогон) | То же (**сделано** 01.12.2026): статус, закрытие, назначение, приоритет, доп. поле от правила — события для остальных правил; одно правило — один раз за запуск. Галочка «Don't run on changes made by other rules» исключает правило из цепочек | Импорт переносит правила без галочки — как в Usedesk. Изменение группы событием пока не является (нет события «группа изменилась»); событие `trigger` («сработало правило X») — нет |
+| `always` в обычном потоке **не** подмешивается (строгий режим): срабатывает при ручном запуске и в цепочках | Нет | `always` по сути — ручное правило или звено цепочки |
+| Правила «по времени» (`is_time_based`) — отдельное расписание `time_based_trigger_schedules`, проверка раз в 60 с | Таймеры — отложенные сообщения Wolverine | Совпадает по смыслу |
+| Порядок — по `position`, внутри позиции — по `id` | Так же переносим | — |
+| Регулярки — PHP (PCRE) без `u`: кириллица как `\x{0430}` | .NET | **Сделано**: `\x{…}` переводится в `\u…`; неверная для .NET регулярка — правило выключенным |
+| `get_query` / `post_query` с `use_in_trigger`: совпадения ответа (`$1`, именованные группы) подставляются в другие действия (`{value_from_match}`) | Ответ запроса не используется | Проверить на проде, есть ли `use_in_trigger` и `{value_from_match}` (запрос в разделе 9) |
+| `ticket_field` — JSON со спецкомандами (`delete`, `sort_by_*`, `add_next_level_values`, `{value_from_match}`) | `set_ticket_field` | На проде действия полей записаны как `ticket_field__N`; спецкоманды проверить запросом |
+| `update_assignee` с id агента-бота | Ботов-сотрудников нет | Проверить, есть ли такие правила |
+| Справочник `trigger_targets.target` шире нашего: `csi_requested`, `csi_sent`, `reminder` | — | Вместе с CSAT |
 
 #### `trigger_changes` → не переносим (история тикета)
 
@@ -671,7 +699,7 @@ _Доп. поля — раздел 2.13, макросы — 2.14._
    правило X».
 6. **Действия**: сделаны HTTP-запрос (`http_request`), «внутренняя заметка» (`add_note`), «пометить VIP» (`set_vip`), оператор `neq` у текста.
 
-Не переносим: SLA, напоминания, приоритет, тип и компания тикета.
+Приоритет и напоминания — сделаны (01.12.2026). Не переносим пока: SLA, тип и компания тикета.
 
 ### 2.13. `ticket_fields` → доп. поля тикета (сделано, кроме значений у тикетов)
 
@@ -937,7 +965,7 @@ _Доп. поля — раздел 2.13, макросы — 2.14._
 По убыванию важности. Миграцией EF, как обычно; у новых NOT NULL столбцов — значение по умолчанию.
 
 **Столбцы 1–10 и 16–21 добавлены**, у столбца 4 уникальность — пара (`usedesk_id`, `site_id`); все миграции до первого
-выпуска объединены в одну `Initial` (26.11.2026). Вместе с ними: внутренние заметки
+выпуска объединены в одну `Initial` (последний раз — 01.12.2026, вместе со столбцом 12 `tickets.priority`). Вместе с ними: внутренние заметки
 операторов (вкладка «Comment» у поля ответа), выбор группы в карточке тикета, тема и пометка «Imported from Usedesk»
 в карточке, страница сайта у чата (виджет передаёт её с каждым сообщением, у чата запоминается первая).
 Проверка на стенде — `tools/checks/notes.cjs`. Столбцы 11–15 — по решению, они не блокируют перенос.
@@ -955,7 +983,7 @@ _Доп. поля — раздел 2.13, макросы — 2.14._
 | 9 | `tickets.group_id` | `uniqueidentifier` NULL → `agent_groups` | `tickets.group`, `company_email_channels.group_id` | Очереди и распределение по группам | Средняя |
 | 10 | `chats.page_url` | `nvarchar(2000)` NULL | `chats.url` | Со страницы какого сайта и раздела написал клиент; наш виджет сохраняет страницу первого сообщения чата | Средняя |
 | 11 | `chats.user_agent` | `nvarchar(500)` NULL | `chats.browser` | Браузер и устройство клиента для операторов | Низкая |
-| 12 | `tickets.priority` | `nvarchar(16)` NULL | `tickets.priority` | Только если приоритетом пользовались | Низкая |
+| 12 | `tickets.priority` | `nvarchar(16)` NOT NULL, по умолчанию `Medium` (**добавлен**) | `tickets.priority` | Приоритет: правила (77 правил ставят `urgent`), фильтр списка | Средняя |
 | 13 | `client_contacts` (таблица: клиент, тип Email / Phone, значение, подпись) | — | `client_emails`, `client_phones`, `chats.email` | Почта и телефоны клиента для операторов и поиска (2.9.1): на проде 170 тыс. адресов и 94 тыс. телефонов | Средняя |
 | 14 | `whatsapp_channels.receive_group_chats` | `bit` NOT NULL, по умолчанию 0 | `pact_settings.group_chats` | Только если групповые чаты использовались | Низкая |
 | 15 | `tickets.source_status` | `nvarchar(32)` NULL | `ticket_statuses.key` | Исходный статус (Solved, Delivery) для разбора спорных случаев | Низкая |
@@ -1194,6 +1222,20 @@ WHERE t.company_id = ? AND t.deleted = 0 GROUP BY a.action ORDER BY 3 DESC;
 -- Формат значения по каждому действию (по 2 примера; URL и тела запросов замаскировать)
 SELECT a.action, LEFT(a.value, 200) FROM trigger_actions a JOIN triggers t ON t.id = a.trigger_id
 WHERE t.company_id = ? AND t.deleted = 0 AND a.action = ? LIMIT 2;
+-- Напоминания: бывают ли date / repeat / day_of_week / next_day / comment (по коду Usedesk)
+SELECT LEFT(a.value, 200), COUNT(*) FROM trigger_actions a JOIN triggers t ON t.id = a.trigger_id
+WHERE t.company_id = ? AND t.deleted = 0 AND a.action = 'reminders_add'
+  AND (a.value LIKE '%date%' OR a.value LIKE '%repeat%' OR a.value LIKE '%day_of_week%' OR a.value LIKE '%next_day%'
+       OR a.value LIKE '%comment%') GROUP BY 1;
+-- Ответ HTTP-запроса в других действиях, спецкоманды доп. полей
+SELECT a.action, COUNT(*) FROM trigger_actions a JOIN triggers t ON t.id = a.trigger_id
+WHERE t.company_id = ? AND t.deleted = 0
+  AND (a.value LIKE '%use_in_trigger%' OR a.value LIKE '%value_from_match%' OR a.value LIKE '%sort_by_%'
+       OR a.value LIKE '%add_next_level_values%') GROUP BY 1;
+-- Условия без значения: Usedesk считает их выполненными
+SELECT c.target, c.condition, COUNT(*) FROM trigger_conditions c JOIN triggers t ON t.id = c.trigger_id
+WHERE t.company_id = ? AND t.deleted = 0 AND t.enabled = 1
+  AND (c.value IS NULL OR c.value IN ('', '-', '__no_value__')) GROUP BY 1, 2;
 -- Переменные в текстах ответов (синтаксис подстановок Usedesk)
 SELECT LEFT(a.value, 300) FROM trigger_actions a JOIN triggers t ON t.id = a.trigger_id
 WHERE t.company_id = ? AND t.deleted = 0 AND a.action IN ('create_comment', 'user_message')

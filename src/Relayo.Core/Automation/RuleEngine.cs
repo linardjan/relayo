@@ -37,16 +37,20 @@ public sealed record AdminLinks(string? BaseUrl)
     public string TicketUrl(Guid ticketId) => BaseUrl is { Length: > 0 } b ? $"{b.TrimEnd('/')}/requests/{ticketId}" : string.Empty;
 }
 
+/// <param name="ReminderAt">Правило поставило напоминание: в это время его нужно проверить (отложенное сообщение).</param>
 public sealed record RuleRunResult(Guid TicketId, bool TicketChanged, IReadOnlyList<AutomatedMessage> Messages,
-    IReadOnlyList<RuleTimer> Timers, IReadOnlyList<RuleHttpRequest>? Requests = null)
+    IReadOnlyList<RuleTimer> Timers, IReadOnlyList<RuleHttpRequest>? Requests = null, DateTimeOffset? ReminderAt = null)
 {
     public static RuleRunResult Nothing(Guid ticketId) => new(ticketId, false, [], []);
 }
 
 /// <summary>
 /// Движок правил (п. 3.6 ТЗ): на событие проверяет включённые правила по порядку, выполняет действия
-/// подходящих и пишет журнал. Действия правил не порождают новых событий для правил — так правила
-/// не могут зациклиться. Автоответов не больше <see cref="MaxAutoRepliesPerHour"/> на тикет в час.
+/// подходящих и пишет журнал. Изменения, которые сделали действия правил (статус, закрытие, назначение, приоритет,
+/// доп. поле), — тоже события: после прохода по ним проверяются остальные правила (цепочка, как в Usedesk).
+/// Зациклиться цепочка не может: за один запуск каждое правило срабатывает не больше одного раза. Правила
+/// с <see cref="Rule.IgnoreRuleChanges"/> на изменения других правил не запускаются.
+/// Автоответов не больше <see cref="MaxAutoRepliesPerHour"/> на тикет в час.
 /// </summary>
 public sealed class RuleEngine(
     RelayoDbContext db,
@@ -56,12 +60,16 @@ public sealed class RuleEngine(
     TicketFieldService fields,
     Security.SecretProtector protector,
     AdminLinks links,
+    Company.CompanySettingsService company,
     TimeProvider time,
     ILogger<RuleEngine> logger)
 {
     public const int MaxAutoRepliesPerHour = 3;
     public const string NoOperatorReply = "no_operator_reply";
     public const string NoClientReply = "no_client_reply";
+
+    /// <summary>Сколько изменений от правил разбирается за один запуск: страховка, правила и так не повторяются.</summary>
+    public const int MaxChainedChanges = 50;
 
     public async Task<RuleRunResult> RunAsync(RuleEventInput evt, CancellationToken ct)
     {
@@ -84,22 +92,25 @@ public sealed class RuleEngine(
 
         var context = await contexts.LoadAsync(ticket, evt.MessageId, ct);
         var run = new Run(ticket, context);
+        var stopped = false;
         foreach (var rule in rules)
         {
-            var triggers = rule.Definition.WhenAll.Concat(rule.Definition.WhenAny).ToList();
-            // У «изменилось доп. поле» может быть указано поле: тогда срабатывает только на него.
-            var trigger = events.FirstOrDefault(e => triggers.Any(t => t.Type == e
-                && (e != RuleCatalog.FieldChanged || t.FieldId is null || t.FieldId == evt.FieldId)));
+            var trigger = events.FirstOrDefault(e => Triggered(rule, e, evt.FieldId));
             if (trigger is null || !RuleMatcher.Matches(rule, context.Conditions))
                 continue;
             await ApplyAsync(rule, trigger, run, ct);
             if (rule.StopProcessing)
+            {
+                stopped = true;
                 break;
+            }
         }
+        if (!stopped)
+            await RunChainAsync(rules, run, evt.MessageId, ct);
 
         await db.SaveChangesAsync(ct);
         await tx.CommitAsync(ct);
-        return new RuleRunResult(ticket.Id, run.TicketChanged, run.Messages, timers, run.Requests);
+        return new RuleRunResult(ticket.Id, run.TicketChanged, run.Messages, timers, run.Requests, run.ReminderAt);
     }
 
     /// <summary>
@@ -144,11 +155,57 @@ public sealed class RuleEngine(
         var context = await contexts.LoadAsync(ticket, null, ct);
         var run = new Run(ticket, context);
         if (RuleMatcher.Matches(rule, context.Conditions))
+        {
             await ApplyAsync(rule, $"{timer.Type} {timer.Minutes} min", run, ct);
+            if (!rule.StopProcessing)
+                await RunChainAsync(await ActiveRulesAsync(ct), run, null, ct);
+        }
 
         await db.SaveChangesAsync(ct);
         await tx.CommitAsync(ct);
-        return new RuleRunResult(ticket.Id, run.TicketChanged, run.Messages, [], run.Requests);
+        return new RuleRunResult(ticket.Id, run.TicketChanged, run.Messages, [], run.Requests, run.ReminderAt);
+    }
+
+    /// <summary>
+    /// Срабатывает ли правило на событие. У «изменилось доп. поле» может быть указано поле: тогда только на него.
+    /// </summary>
+    private static bool Triggered(Rule rule, string kind, Guid? fieldId) =>
+        rule.Definition.WhenAll.Concat(rule.Definition.WhenAny).Any(t => t.Type == kind
+            && (kind != RuleCatalog.FieldChanged || t.FieldId is null || t.FieldId == fieldId));
+
+    /// <summary>
+    /// Цепочка: изменения, которые сделали действия правил, по очереди проверяются как события. Подходят правила, которые
+    /// в этом запуске ещё не срабатывали и не помечены «не запускать от изменений других правил». Условия проверяются
+    /// по тикету после изменений; текст сообщения — по-прежнему сообщения исходного события.
+    /// </summary>
+    private async Task RunChainAsync(IReadOnlyList<Rule> rules, Run run, Guid? messageId, CancellationToken ct)
+    {
+        for (var handled = 0; run.Changes.Count > 0; handled++)
+        {
+            var change = run.Changes.Dequeue();
+            if (handled >= MaxChainedChanges)
+            {
+                logger.LogWarning("Rule chain on ticket #{Ticket} stopped after {Count} changes", run.Ticket.Number, handled);
+                return;
+            }
+            var candidates = rules.Where(r => !r.IgnoreRuleChanges && !run.Executed.Contains(r.Id)
+                                              && Triggered(r, change.Kind, change.FieldId)).ToList();
+            if (candidates.Count == 0)
+                continue;
+            // Условия — по тикету после изменений: сохранить их и перечитать контекст (доп. поля читаются из БД).
+            await db.SaveChangesAsync(ct);
+            run.Context = await contexts.LoadAsync(run.Ticket, messageId, ct);
+            run.Variables = null;
+            foreach (var rule in candidates)
+            {
+                // Правило могло сработать раньше в этом же проходе, на предыдущем изменении.
+                if (run.Executed.Contains(rule.Id) || !RuleMatcher.Matches(rule, run.Context.Conditions))
+                    continue;
+                await ApplyAsync(rule, $"{change.Kind} (by rule “{change.RuleName}”)", run, ct);
+                if (rule.StopProcessing)
+                    return;
+            }
+        }
     }
 
     private async Task ApplyAsync(Rule rule, string trigger, Run run, CancellationToken ct)
@@ -157,6 +214,10 @@ public sealed class RuleEngine(
         var skipped = new List<string>();
         var now = time.GetUtcNow();
         var ticket = run.Ticket;
+        run.Executed.Add(rule.Id);
+        // Что было до действий: изменения станут событиями для других правил.
+        var (statusBefore, assigneeBefore, priorityBefore) = (ticket.Status, ticket.AssigneeId, ticket.Priority);
+        var changedFields = new List<Guid>();
 
         foreach (var action in rule.Definition.Actions)
         {
@@ -304,8 +365,46 @@ public sealed class RuleEngine(
                     else
                     {
                         run.TicketChanged |= changed;
+                        if (changed)
+                            changedFields.Add(fieldId);
                         done.Add(changed ? "set_ticket_field" : "set_ticket_field (unchanged)");
                     }
+                    break;
+
+                case "set_priority" when Enum.TryParse<TicketPriority>(action.Value, out var priority):
+                    if (ticket.Priority != priority)
+                    {
+                        ticket.SetPriority(priority, now);
+                        run.TicketChanged = true;
+                    }
+                    done.Add($"set_priority {priority}");
+                    break;
+
+                case "set_reminder":
+                    if (!ticket.IsOpen)
+                    {
+                        skipped.Add("set_reminder: the ticket is closed");
+                        break;
+                    }
+                    if (ReminderSchedule.Next(action.Value, now, await company.TimeZoneAsync(ct)) is not { } remindAt)
+                    {
+                        skipped.Add("set_reminder: unknown time");
+                        break;
+                    }
+                    ticket.SetReminder(remindAt, now);
+                    run.ReminderAt = remindAt;
+                    run.TicketChanged = true;
+                    done.Add($"set_reminder {remindAt.UtcDateTime:yyyy-MM-dd HH:mm} UTC");
+                    break;
+
+                case "clear_reminder":
+                    if (ticket.ReminderAt is not null)
+                    {
+                        ticket.SetReminder(null, now);
+                        run.ReminderAt = null;
+                        run.TicketChanged = true;
+                    }
+                    done.Add("clear_reminder");
                     break;
 
                 default:
@@ -313,6 +412,19 @@ public sealed class RuleEngine(
                     break;
             }
         }
+
+        if (ticket.Status != statusBefore)
+        {
+            run.Changes.Enqueue(new RuleChange("status_changed", null, rule.Name));
+            if (ticket.Status == TicketStatus.Closed)
+                run.Changes.Enqueue(new RuleChange("ticket_closed", null, rule.Name));
+        }
+        if (ticket.AssigneeId is not null && ticket.AssigneeId != assigneeBefore)
+            run.Changes.Enqueue(new RuleChange("ticket_assigned", null, rule.Name));
+        if (ticket.Priority != priorityBefore)
+            run.Changes.Enqueue(new RuleChange(RuleCatalog.PriorityChanged, null, rule.Name));
+        foreach (var fieldId in changedFields.Distinct())
+            run.Changes.Enqueue(new RuleChange(RuleCatalog.FieldChanged, fieldId, rule.Name));
 
         var details = (done.Count > 0 ? "Done: " + string.Join(", ", done) : "Nothing done")
                       + (skipped.Count > 0 ? ". Skipped: " + string.Join("; ", skipped) : string.Empty);
@@ -481,11 +593,20 @@ public sealed class RuleEngine(
             .ToList();
     }
 
+    /// <summary>Изменение тикета, которое сделало правило: событие для цепочки.</summary>
+    private sealed record RuleChange(string Kind, Guid? FieldId, string RuleName);
+
     private sealed class Run(Ticket ticket, TicketRuleContext context)
     {
         public Ticket Ticket { get; } = ticket;
 
-        public TicketRuleContext Context { get; } = context;
+        public TicketRuleContext Context { get; set; } = context;
+
+        /// <summary>Правила, сработавшие в этом запуске: второй раз за запуск правило не срабатывает.</summary>
+        public HashSet<Guid> Executed { get; } = [];
+
+        /// <summary>Изменения от действий правил, которые ещё не проверены как события.</summary>
+        public Queue<RuleChange> Changes { get; } = new();
 
         public bool TicketChanged { get; set; }
 
@@ -494,5 +615,8 @@ public sealed class RuleEngine(
         public List<RuleHttpRequest> Requests { get; } = [];
 
         public IReadOnlyDictionary<string, string>? Variables { get; set; }
+
+        /// <summary>Последнее поставленное правилами напоминание (если потом его сняли — null).</summary>
+        public DateTimeOffset? ReminderAt { get; set; }
     }
 }

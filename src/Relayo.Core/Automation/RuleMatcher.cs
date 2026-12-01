@@ -18,7 +18,9 @@ public sealed record RuleContext(
     string? MessageText,
     string? ClientLocale,
     Guid? GroupId = null,
-    IReadOnlyDictionary<Guid, string>? Fields = null);
+    IReadOnlyDictionary<Guid, string>? Fields = null,
+    TicketPriority Priority = TicketPriority.Medium,
+    bool HasReminder = false);
 
 /// <summary>Проверка условий правила. Без БД и побочных эффектов, поэтому легко тестируется.</summary>
 public static partial class RuleMatcher
@@ -55,6 +57,8 @@ public static partial class RuleMatcher
             "assignee" => Compare(value == "none" ? ctx.AssigneeId is null : Equal(ctx.AssigneeId?.ToString())),
             "group" => Compare(value == "none" ? ctx.GroupId is null : Equal(ctx.GroupId?.ToString())),
             "client_verified" => ctx.ClientVerified == (value == "true"),
+            "priority" => Compare(Equal(ctx.Priority.ToString())),
+            "has_reminder" => ctx.HasReminder == (value == "true"),
             "client_locale" => Compare(ctx.ClientLocale is not null
                                        && (Equal(ctx.ClientLocale) || ctx.ClientLocale.StartsWith(value + "-", StringComparison.OrdinalIgnoreCase))),
             "message_text" => MatchesText(condition.Operator, value, ctx.MessageText, useWordForms, ignoreHtml),

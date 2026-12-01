@@ -67,8 +67,17 @@ public sealed class Rule
     /// <summary>Условия на текст не учитывают HTML-разметку сообщения.</summary>
     public bool IgnoreHtml { get; private set; } = true;
 
-    /// <summary>Сработав, правило останавливает обработку следующих по порядку правил (п. 3.6 ТЗ).</summary>
+    /// <summary>
+    /// Сработав, правило останавливает обработку следующих по порядку правил (п. 3.6 ТЗ) — и цепочку правил, которые
+    /// запустили бы его изменения.
+    /// </summary>
     public bool StopProcessing { get; private set; }
+
+    /// <summary>
+    /// Правило не запускается от изменений, которые сделали другие правила (смена статуса, назначение, приоритет,
+    /// доп. поле) — только от действий людей, сообщений и таймеров.
+    /// </summary>
+    public bool IgnoreRuleChanges { get; private set; }
 
     public int Position { get; private set; }
 
@@ -84,9 +93,10 @@ public sealed class Rule
     public void LinkUsedesk(int usedeskId) => UsedeskId = usedeskId;
 
     public void Update(string name, string? description, bool enabled, bool manual, bool useWordForms, bool ignoreHtml,
-        bool stopProcessing, RuleDefinition definition, DateTimeOffset now)
+        bool stopProcessing, RuleDefinition definition, DateTimeOffset now, bool ignoreRuleChanges = false)
     {
         StopProcessing = stopProcessing;
+        IgnoreRuleChanges = ignoreRuleChanges;
         Name = name;
         Description = description;
         IsEnabled = enabled;

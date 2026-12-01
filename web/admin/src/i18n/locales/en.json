@@ -146,7 +146,26 @@
     "subject": "Subject",
     "source": "Source",
     "sourceUsedesk": "Imported from Usedesk",
-    "page": "Page"
+    "page": "Page",
+    "priorityLabel": "Priority",
+    "priority": {
+      "Low": "Low",
+      "Medium": "Medium",
+      "Urgent": "Urgent",
+      "Extreme": "Extreme"
+    },
+    "reminder": "Reminder",
+    "reminderSet": "Remind",
+    "reminderHelp": "When the time comes, a request waiting for the client returns to work. Time is shown in your time zone.",
+    "reminderQuick": "Remind…",
+    "reminderPresets": {
+      "in1h": "In 1 hour",
+      "in3h": "In 3 hours",
+      "tomorrow9": "Tomorrow at 09:00",
+      "in1d": "In 24 hours"
+    },
+    "reminderPick": "Pick date and time",
+    "reminderClear": "Remove reminder"
   },
   "client": {
     "verified": "clientId verified",
@@ -678,7 +697,7 @@
     "empty": "No rules yet. Create the first one.",
     "manualTag": "manual",
     "dragHint": "Drag to change the order: rules apply from top to bottom",
-    "engineNote": "Rules apply from top to bottom on every event. Actions of rules do not trigger other rules. Auto-replies: at most 3 per ticket per hour. Distribution assigns only agents who are online; if nobody is online, the ticket stays in the queue. The “Message out of office hours” event will work once office hours are set up.",
+    "engineNote": "Rules apply from top to bottom on every event. Changes made by a rule (status, assignee, priority, custom field) trigger the other rules; each rule runs at most once per event. Auto-replies: at most 3 per ticket per hour. Distribution assigns only agents who are online; if nobody is online, the ticket stays in the queue. The “Message out of office hours” event will work once office hours are set up.",
     "new": "New rule",
     "edit": "Edit rule",
     "notFound": "Rule not found",
@@ -720,7 +739,9 @@
       "returning_client": "Returning client wrote",
       "no_operator_reply": "No operator reply for",
       "no_client_reply": "No client reply for",
-      "ticket_field_changed": "Custom field changed"
+      "ticket_field_changed": "Custom field changed",
+      "priority_changed": "Priority changed",
+      "reminder_fired": "Ticket reopened by reminder"
     },
     "fields": {
       "channel_type": "Channel type",
@@ -732,7 +753,9 @@
       "message_text": "Message text",
       "client_locale": "Client locale",
       "group": "Ticket group",
-      "ticket_field": "Custom field"
+      "ticket_field": "Custom field",
+      "priority": "Ticket priority",
+      "has_reminder": "Ticket has a reminder"
     },
     "operators": {
       "eq": "Equals",
@@ -754,7 +777,10 @@
       "set_subject": "Change subject",
       "assign_least_busy": "Assign to the least busy agent online",
       "assign_round_robin": "Assign to the next agent online (round robin)",
-      "http_request": "Send an HTTP request"
+      "http_request": "Send an HTTP request",
+      "set_priority": "Change priority",
+      "set_reminder": "Set a reminder",
+      "clear_reminder": "Remove the reminder"
     },
     "downloadLog": "Execution log, last 7 days (CSV)",
     "anyField": "Any field",
@@ -773,7 +799,17 @@
     "httpBody": "Body (sent as JSON)",
     "httpAddField": "Add field",
     "httpField": "Field",
-    "httpHelp": "Sent after the rule runs; on a server error it is retried. The URL and headers are stored encrypted: saved ones are shown as ***, leave *** to keep them. Variables: {ticket.number}, {ticket.url}, {client.name}, {client.id}, {operator.name}, {operator.alias}, {operator.email}, {operator.position}, {field:<field id>}."
+    "httpHelp": "Sent after the rule runs; on a server error it is retried. The URL and headers are stored encrypted: saved ones are shown as ***, leave *** to keep them. Variables: {ticket.number}, {ticket.url}, {client.name}, {client.id}, {operator.name}, {operator.alias}, {operator.email}, {operator.position}, {field:<field id>}.",
+    "reminderAfter": "In",
+    "reminderAt": "At",
+    "units": {
+      "minutes": "minutes",
+      "hours": "hours",
+      "days": "days"
+    },
+    "reminderHelp": "When the time comes, a ticket waiting for the client returns to work and rules get “Ticket reopened by reminder”. A new reminder replaces the previous one.",
+    "reminderAtHelp": "The nearest such time in the company time zone (Settings → Company).",
+    "ignoreRuleChanges": "Don't run on changes made by other rules"
   },
   "agents": {
     "search": "Search",
@@ -888,7 +924,6 @@
     "next": "Next request",
     "editSubject": "Edit subject",
     "typeQuestion": "Question",
-    "priorityMedium": "Medium",
     "customFields": "Custom fields",
     "tags": "Tags",
     "copy": "Copy request",
@@ -968,5 +1003,10 @@
     "dragOption": "Drag to change the order",
     "removeOption": "Remove the value",
     "variable": "Variable for rule texts and HTTP requests:"
+  },
+  "company": {
+    "general": "General",
+    "timeZone": "Time zone",
+    "timeZoneHelp": "Rules use it for reminders “at 09:00”; later — for office hours and SLA."
   }
 }

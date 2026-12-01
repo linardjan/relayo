@@ -7,6 +7,7 @@ import { Link, useNavigate, useParams } from 'react-router'
 import { ApiError } from '../api/client'
 import { clientsApi } from '../api/clients'
 import { TicketFields } from '../inbox/TicketFields'
+import { PrioritySelect, ReminderControl } from '../inbox/TicketReminder'
 import { ticketsApi, type OperatorMessage, type TicketDetails, type TicketStatus, type TicketSummary } from '../api/tickets'
 import { useAuth } from '../auth/AuthContext'
 import { AliasModal } from '../inbox/AliasModal'
@@ -114,6 +115,7 @@ export function RequestPage() {
             <Tooltip title={t('common.comingSoon')}>
               <Button disabled className="request-sla">{t('requests.noSla')}</Button>
             </Tooltip>
+            <ReminderControl ticket={ticket} />
             <span style={{ flex: 1 }} />
             <Button icon={<LeftOutlined />} disabled={index <= 0} onClick={() => navigate(`/requests/${order[index - 1]}`)} aria-label={t('requests.previous')} />
             <Button icon={<RightOutlined />} disabled={index < 0 || index >= order.length - 1} onClick={() => navigate(`/requests/${order[index + 1]}`)} aria-label={t('requests.next')} />
@@ -133,9 +135,7 @@ export function RequestPage() {
             <Tooltip title={t('common.comingSoon')}>
               <Select disabled value="question" className="request-pill" options={[{ value: 'question', label: t('requests.typeQuestion') }]} />
             </Tooltip>
-            <Tooltip title={t('common.comingSoon')}>
-              <Select disabled value="medium" className="request-pill" options={[{ value: 'medium', label: t('requests.priorityMedium') }]} />
-            </Tooltip>
+            <PrioritySelect ticket={ticket} className={`request-pill priority-${ticket.priority}`} />
           </div>
 
           <div className="request-fields">

@@ -1,11 +1,11 @@
 import { App as AntApp, Button, Input, Select, Space, Table, Tag, Tooltip, Typography } from 'antd'
-import { CaretRightOutlined, PlusOutlined, SearchOutlined } from '@ant-design/icons'
+import { BellOutlined, CaretRightOutlined, PlusOutlined, SearchOutlined } from '@ant-design/icons'
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useEffect, useMemo, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { Link, useNavigate, useSearchParams } from 'react-router'
 import { clientsApi } from '../api/clients'
-import { ticketsApi, type Channel, type TicketFilter, type TicketStatus, type TicketSummary } from '../api/tickets'
+import { PRIORITIES, ticketsApi, type Channel, type TicketFilter, type TicketPriority, type TicketStatus, type TicketSummary } from '../api/tickets'
 import { useAuth } from '../auth/AuthContext'
 import { statusColor } from '../inbox/status'
 import { ChannelIcon } from '../inbox/visuals'
@@ -59,6 +59,7 @@ export function RequestsPage() {
   const pageSize = Number(params.get('pageSize') ?? 25)
   const filter: TicketFilter = {
     statuses: params.get('status')?.split(',').filter(Boolean) as TicketStatus[] | undefined,
+    priorities: params.get('priority')?.split(',').filter(Boolean) as TicketPriority[] | undefined,
     channel: (params.get('channel') as Channel) || undefined,
     assignee: params.get('assignee') ?? undefined,
     groupId: params.get('groupId') ?? undefined,
@@ -230,7 +231,19 @@ export function RequestsPage() {
                 popupMatchSelectWidth={false}
               />
             ))}
-            {(['type', 'priority', 'tags', 'sla', 'company'] as const).map((key) => (
+            <Select
+              allowClear
+              mode="multiple"
+              maxTagCount="responsive"
+              variant="borderless"
+              placeholder={t('requests.filters.priority')}
+              value={filter.priorities ?? []}
+              onChange={(v: TicketPriority[]) => set({ priority: v.length ? v.join(',') : undefined, view: undefined })}
+              options={PRIORITIES.map((p) => ({ value: p, label: t(`ticket.priority.${p}`) }))}
+              style={{ minWidth: 120 }}
+              popupMatchSelectWidth={false}
+            />
+            {(['type', 'tags', 'sla', 'company'] as const).map((key) => (
               <Tooltip key={key} title={t('common.comingSoon')}>
                 <Select disabled variant="borderless" placeholder={t(`requests.filters.${key}`)} popupMatchSelectWidth={false} />
               </Tooltip>
@@ -296,6 +309,14 @@ export function RequestsPage() {
                       <Tag>#{r.number}</Tag>
                       <Tag>{r.clientLabel}</Tag>
                       {r.groupName && <Tag>{r.groupName}</Tag>}
+                      {(r.priority === 'Urgent' || r.priority === 'Extreme') && (
+                        <Tag color={r.priority === 'Extreme' ? 'red' : 'orange'}>{t(`ticket.priority.${r.priority}`)}</Tag>
+                      )}
+                      {r.reminderAt && (
+                        <Tag icon={<BellOutlined />} title={t('ticket.reminder')}>
+                          {formatDateTime(r.reminderAt)}
+                        </Tag>
+                      )}
                       {r.source === 'Usedesk' && <Tag color="purple">Usedesk</Tag>}
                     </div>
                   </div>

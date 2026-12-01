@@ -24,7 +24,9 @@ public sealed record TicketSummary(
     TicketSource Source,
     string? SourceChannel,
     Guid? GroupId,
-    string? GroupName);
+    string? GroupName,
+    TicketPriority Priority = TicketPriority.Medium,
+    DateTimeOffset? ReminderAt = null);
 
 public sealed record GroupOption(Guid Id, string Name);
 
@@ -46,7 +48,8 @@ public sealed record TicketFilter(
     DateTimeOffset? CreatedFrom = null,
     DateTimeOffset? CreatedTo = null,
     DateTimeOffset? UpdatedFrom = null,
-    DateTimeOffset? UpdatedTo = null);
+    DateTimeOffset? UpdatedTo = null,
+    IReadOnlyList<TicketPriority>? Priorities = null);
 
 public sealed record TicketPage(IReadOnlyList<TicketSummary> Items, int Total);
 
@@ -125,6 +128,8 @@ public sealed class TicketService(RelayoDbContext db, WidgetConversationService 
             q = q.Where(s => statuses.Contains(s.Ticket.Status));
         if (f.Channel is { } channel)
             q = q.Where(s => s.Ticket.LastClientChannel == channel);
+        if (f.Priorities is { Count: > 0 } priorities)
+            q = q.Where(s => priorities.Contains(s.Ticket.Priority));
         if (f.Assignee == "me")
             q = q.Where(s => s.Ticket.AssigneeId == currentUserId);
         else if (f.Assignee == "none")
@@ -195,6 +200,52 @@ public sealed class TicketService(RelayoDbContext db, WidgetConversationService 
         ticket.SetSubject(subject, time.GetUtcNow());
         await db.SaveChangesAsync(ct);
         return await GetSummaryAsync(ticketId, ct);
+    }
+
+    /// <summary>Приоритет вручную. Возвращает false, если он не изменился.</summary>
+    public async Task<(TicketSummary Summary, bool Changed)> SetPriorityAsync(Guid ticketId, TicketPriority priority,
+        CancellationToken ct)
+    {
+        if (!Enum.IsDefined(priority))
+            throw new DomainException(ErrorCodes.InvalidInput, "Unknown priority");
+        var ticket = await FindAsync(ticketId, ct);
+        var changed = ticket.Priority != priority;
+        if (changed)
+        {
+            ticket.SetPriority(priority, time.GetUtcNow());
+            await db.SaveChangesAsync(ct);
+        }
+        return (await GetSummaryAsync(ticketId, ct), changed);
+    }
+
+    /// <summary>Поставить напоминание вручную (заменяет прежнее) или снять (null).</summary>
+    public async Task<TicketSummary> SetReminderAsync(Guid ticketId, DateTimeOffset? at, CancellationToken ct)
+    {
+        var ticket = await FindAsync(ticketId, ct);
+        ticket.SetReminder(at, time.GetUtcNow());
+        await db.SaveChangesAsync(ct);
+        return await GetSummaryAsync(ticketId, ct);
+    }
+
+    /// <summary>
+    /// Пришло время напоминания. Под той же блокировкой, что и правила тикета: правило не поставит новое напоминание
+    /// посреди срабатывания. null — напоминания уже нет или его перенесли: ничего не произошло.
+    /// </summary>
+    public async Task<(TicketSummary Summary, TicketStatus Before)?> FireReminderAsync(Guid ticketId, CancellationToken ct)
+    {
+        await using var tx = await db.Database.BeginTransactionAsync(ct);
+        await db.LockAsync("rules:" + ticketId, ct);
+        var ticket = await db.Tickets.SingleOrDefaultAsync(t => t.Id == ticketId, ct);
+        if (ticket is null)
+            return null;
+        var before = ticket.Status;
+        var hadReminder = ticket.ReminderAt is not null;
+        var fired = ticket.FireReminder(time.GetUtcNow());
+        if (!fired && !hadReminder)
+            return null;
+        await db.SaveChangesAsync(ct);
+        await tx.CommitAsync(ct);
+        return fired ? (await GetSummaryAsync(ticketId, ct), before) : null;
     }
 
     /// <summary>Назначить сотруднику или вернуть в очередь (null). Кто кому может назначать — решает API.</summary>
@@ -462,7 +513,7 @@ public sealed class TicketService(RelayoDbContext db, WidgetConversationService 
         ClientLabel(r.ClientId, r.ExternalClientId, r.DisplayName), r.ClientVerified, r.SiteCode,
         r.Ticket.AssigneeId, r.AssigneeName, r.Ticket.CreatedAt, r.Ticket.LastMessageAt, r.Ticket.LastMessagePreview,
         r.Ticket.LastClientChannel, r.Ticket.Subject, r.Ticket.Source, r.Ticket.SourceChannel, r.Ticket.GroupId,
-        r.GroupName);
+        r.GroupName, r.Ticket.Priority, r.Ticket.ReminderAt);
 
     /// <summary>Как клиент подписан у сотрудников: имя (введённое сотрудником или из мессенджера), иначе clientId.</summary>
     internal static string ClientLabel(Guid clientId, string? externalClientId, string? displayName) =>

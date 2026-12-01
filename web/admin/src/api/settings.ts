@@ -237,6 +237,11 @@ export interface AgentGroup {
   memberCount: number
 }
 
+/** Общие настройки компании. timeZone — id IANA (Asia/Nicosia): по нему «напомнить в 09:00» в правилах. */
+export interface CompanySettings {
+  timeZone: string
+}
+
 export type LdapSecurity = 'Ldaps' | 'StartTls'
 export type DirectoryProvider = 'ActiveDirectory' | 'OpenLdap'
 
@@ -322,6 +327,9 @@ export const settingsApi = {
     api<{ widgets: Record<string, number>; telegramBots: Record<string, number>; whatsAppChannels: Record<string, number> }>(
       '/api/settings/channels/counts',
     ),
+
+  company: () => api<CompanySettings>('/api/settings/company'),
+  saveCompany: (input: CompanySettings) => api<CompanySettings>('/api/settings/company', json('PUT', input)),
 
   ldap: () => api<LdapSettings>('/api/settings/ldap'),
   saveLdap: (input: LdapSettingsInput) => api<LdapSettings>('/api/settings/ldap', json('PUT', input)),

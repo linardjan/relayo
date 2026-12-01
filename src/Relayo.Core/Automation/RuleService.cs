@@ -24,7 +24,8 @@ public sealed record RuleView(
     RuleDefinition Definition,
     DateTimeOffset CreatedAt,
     DateTimeOffset UpdatedAt,
-    IReadOnlyList<RuleRevisionView> Revisions);
+    IReadOnlyList<RuleRevisionView> Revisions,
+    bool IgnoreRuleChanges = false);
 
 public sealed record RuleInput(
     string Name,
@@ -34,7 +35,8 @@ public sealed record RuleInput(
     bool UseWordForms,
     bool IgnoreHtml,
     bool StopProcessing,
-    RuleDefinition Definition);
+    RuleDefinition Definition,
+    bool IgnoreRuleChanges = false);
 
 /// <summary>Автоматические правила: список с порядком применения, настройка, история изменений.</summary>
 public sealed class RuleService(RelayoDbContext db, Security.SecretProtector protector, TimeProvider time)
@@ -75,7 +77,8 @@ public sealed class RuleService(RelayoDbContext db, Security.SecretProtector pro
         // Новое правило встаёт в конец списка: последним по порядку применения.
         var position = (await db.Rules.MaxAsync(r => (int?)r.Position, ct) ?? -1) + 1;
         var rule = new Rule(name, position, now);
-        rule.Update(name, description, input.IsEnabled, input.IsManual, input.UseWordForms, input.IgnoreHtml, input.StopProcessing, definition, now);
+        rule.Update(name, description, input.IsEnabled, input.IsManual, input.UseWordForms, input.IgnoreHtml, input.StopProcessing, definition, now,
+            input.IgnoreRuleChanges);
         db.Rules.Add(rule);
         db.RuleRevisions.Add(new RuleRevision(rule.Id, userId, await UserNameAsync(userId, ct), "Created", now));
         await db.SaveChangesAsync(ct);
@@ -93,7 +96,8 @@ public sealed class RuleService(RelayoDbContext db, Security.SecretProtector pro
         var now = time.GetUtcNow();
         var position = (await db.Rules.MaxAsync(r => (int?)r.Position, ct) ?? -1) + 1;
         var rule = new Rule(name, position, now);
-        rule.Update(name, description, input.IsEnabled, input.IsManual, input.UseWordForms, input.IgnoreHtml, input.StopProcessing, definition, now);
+        rule.Update(name, description, input.IsEnabled, input.IsManual, input.UseWordForms, input.IgnoreHtml, input.StopProcessing, definition, now,
+            input.IgnoreRuleChanges);
         rule.LinkUsedesk(usedeskId);
         db.Rules.Add(rule);
         var userName = userId is { } id ? await UserNameAsync(id, ct) : "Usedesk import";
@@ -111,7 +115,8 @@ public sealed class RuleService(RelayoDbContext db, Security.SecretProtector pro
             return await GetAsync(id, ct);
 
         var now = time.GetUtcNow();
-        rule.Update(name, description, input.IsEnabled, input.IsManual, input.UseWordForms, input.IgnoreHtml, input.StopProcessing, definition, now);
+        rule.Update(name, description, input.IsEnabled, input.IsManual, input.UseWordForms, input.IgnoreHtml, input.StopProcessing, definition, now,
+            input.IgnoreRuleChanges);
         db.RuleRevisions.Add(new RuleRevision(rule.Id, userId, await UserNameAsync(userId, ct), string.Join("; ", changes), now));
         await db.SaveChangesAsync(ct);
         return await GetAsync(id, ct);
@@ -191,6 +196,16 @@ public sealed class RuleService(RelayoDbContext db, Security.SecretProtector pro
             {
                 var field = await FieldAsync(action.FieldId, ct);
                 checkedActions.Add(action with { Value = FieldValue(field, action.Value, forCondition: false) });
+                continue;
+            }
+            if (type.Value == RuleValueKind.Reminder)
+            {
+                checkedActions.Add(action with
+                {
+                    Value = ReminderSchedule.Normalize(action.Value)
+                            ?? throw Invalid($"Set when to remind: in 1 minute to {ReminderSchedule.MaxMinutes / 60 / 24} days, or at a time of day (HH:mm)"),
+                    FieldId = null,
+                });
                 continue;
             }
             await ValidateValueAsync(type.Value, action.Value, ct);
@@ -331,6 +346,7 @@ public sealed class RuleService(RelayoDbContext db, Security.SecretProtector pro
             RuleValueKind.ChannelType => Enum.TryParse<Channel>(value, out var ch) && Enum.IsDefined(ch),
             RuleValueKind.Status => Enum.TryParse<TicketStatus>(value, out var st) && Enum.IsDefined(st),
             RuleValueKind.Boolean => value is "true" or "false",
+            RuleValueKind.Priority => Enum.TryParse<TicketPriority>(value, out var pr) && Enum.IsDefined(pr) && !int.TryParse(value, out _),
             RuleValueKind.Site => Guid.TryParse(value, out var siteId) && await db.Sites.AnyAsync(s => s.Id == siteId, ct),
             // «none» — тикет никому не назначен.
             RuleValueKind.User => value == "none"
@@ -385,6 +401,8 @@ public sealed class RuleService(RelayoDbContext db, Security.SecretProtector pro
             changes.Add(input.IsManual ? "Manual run on" : "Manual run off");
         if (rule.StopProcessing != input.StopProcessing)
             changes.Add(input.StopProcessing ? "Stops other rules" : "Does not stop other rules");
+        if (rule.IgnoreRuleChanges != input.IgnoreRuleChanges)
+            changes.Add(input.IgnoreRuleChanges ? "Does not run on changes made by other rules" : "Runs on changes made by other rules");
         if (rule.UseWordForms != input.UseWordForms || rule.IgnoreHtml != input.IgnoreHtml)
             changes.Add("Text matching options changed");
         if (!rule.Definition.WhenAll.SequenceEqual(definition.WhenAll) || !rule.Definition.WhenAny.SequenceEqual(definition.WhenAny))
@@ -414,5 +432,5 @@ public sealed class RuleService(RelayoDbContext db, Security.SecretProtector pro
                 ? a with { Value = HttpRequestConfig.Unprotect(a.Value, protector)?.Masked().ToJson() }
                 : a).ToList(),
         },
-        r.CreatedAt, r.UpdatedAt, revisions);
+        r.CreatedAt, r.UpdatedAt, revisions, r.IgnoreRuleChanges);
 }

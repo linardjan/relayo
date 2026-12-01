@@ -42,6 +42,18 @@ internal sealed class AgentGroupConfiguration : IEntityTypeConfiguration<AgentGr
     }
 }
 
+internal sealed class CompanySettingsConfiguration : IEntityTypeConfiguration<Company.CompanySettings>
+{
+    public void Configure(EntityTypeBuilder<Company.CompanySettings> b)
+    {
+        b.HasKey(s => s.Id);
+        b.Property(s => s.Id).ValueGeneratedNever();
+        // Одна запись на всю систему.
+        b.ToTable(t => t.HasCheckConstraint("ck_company_settings_singleton", $"id = {Company.CompanySettings.SingletonId}"));
+        b.Property(s => s.TimeZone).HasMaxLength(Company.CompanySettings.TimeZoneMaxLength);
+    }
+}
+
 internal sealed class LdapSettingsConfiguration : IEntityTypeConfiguration<Directory.LdapSettings>
 {
     public void Configure(EntityTypeBuilder<Directory.LdapSettings> b)

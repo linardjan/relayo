@@ -18,6 +18,10 @@ public enum RuleValueKind
     Agents,
     /// <summary>HTTP-запрос (<see cref="HttpRequestConfig"/>): хранится зашифрованным.</summary>
     Http,
+    /// <summary>Приоритет тикета (<see cref="Conversations.TicketPriority"/>).</summary>
+    Priority,
+    /// <summary>Когда напомнить (<see cref="Conversations.ReminderSchedule"/>): «after:минуты» или «at:ЧЧ:ММ».</summary>
+    Reminder,
 }
 
 public sealed record RuleTriggerType(string Type, bool HasMinutes);
@@ -35,6 +39,12 @@ public static class RuleCatalog
     /// <summary>Изменилось доп. поле (сотрудник поменял значение): у события можно указать поле.</summary>
     public const string FieldChanged = "ticket_field_changed";
 
+    /// <summary>Сотрудник поменял приоритет.</summary>
+    public const string PriorityChanged = "priority_changed";
+
+    /// <summary>Пришло время напоминания: тикет вернулся в работу.</summary>
+    public const string ReminderFired = "reminder_fired";
+
     public static readonly IReadOnlyList<RuleTriggerType> Triggers =
     [
         new("client_message", false),
@@ -46,6 +56,8 @@ public static class RuleCatalog
         new("out_of_hours_message", false),
         new("returning_client", false),
         new(FieldChanged, false),
+        new(PriorityChanged, false),
+        new(ReminderFired, false),
         // Таймеры: «оператор не ответил за N минут» (п. 2.1 ТЗ, отложенные сообщения Wolverine).
         new("no_operator_reply", true),
         new("no_client_reply", true),
@@ -61,6 +73,8 @@ public static class RuleCatalog
         new("status", Equality, RuleValueKind.Status),
         new("assignee", Equality, RuleValueKind.User),
         new("group", Equality, RuleValueKind.Group),
+        new("priority", Equality, RuleValueKind.Priority),
+        new("has_reminder", ["eq"], RuleValueKind.Boolean),
         new("client_verified", ["eq"], RuleValueKind.Boolean),
         new("message_text", ["contains", "not_contains", "eq", "neq", "regex"], RuleValueKind.Text),
         new("client_locale", Equality, RuleValueKind.Text),
@@ -89,5 +103,9 @@ public static class RuleCatalog
         new("http_request", RuleValueKind.Http),
         // Установить доп. поле (RuleAction.FieldId); «none» — стереть значение.
         new("set_ticket_field", RuleValueKind.TicketField),
+        new("set_priority", RuleValueKind.Priority),
+        // Напоминание: заменяет прежнее; когда время придёт, тикет вернётся в работу (событие reminder_fired).
+        new("set_reminder", RuleValueKind.Reminder),
+        new("clear_reminder", RuleValueKind.None),
     ];
 }

@@ -82,14 +82,20 @@ public static partial class UsedeskRuleMapping
 
         var whatAll = new List<RuleCondition>(derived);
         var whatAny = new List<RuleCondition>();
+        var anyAlwaysMet = false;
         foreach (var c in t.Conditions)
         {
             var (condition, problem) = Condition(c, lookups, notes);
-            if (condition is null)
-                missing.Add(problem!);
-            else
+            if (condition is not null)
                 (IsOr(c.Boolean) ? whatAny : whatAll).Add(condition);
+            else if (problem is not null)
+                missing.Add(problem);
+            // Условие без значения выполнено всегда: в «одном из условий» оно делает выполненной всю группу.
+            else if (IsOr(c.Boolean))
+                anyAlwaysMet = true;
         }
+        if (anyAlwaysMet)
+            whatAny.Clear();
 
         var actions = new List<RuleAction>();
         foreach (var a in t.Actions.OrderBy(a => a.Id))
@@ -186,7 +192,6 @@ public static partial class UsedeskRuleMapping
                 var (field, problem) = Field(condition, lookups);
                 if (field is null)
                     return (null, null, Unsupported(problem!));
-                notes.Add("Field event: Relayo fires it when an agent changes the field, not when a rule does");
                 var trigger = new RuleTrigger(RuleCatalog.FieldChanged, FieldId: field.Id);
                 if (IsAny(e.NewValue))
                     return (trigger, null, null);
@@ -212,6 +217,23 @@ public static partial class UsedeskRuleMapping
                     new RuleCondition("ticket_field", "eq", value, field.Id), null);
             }
 
+            // Смена приоритета сотрудником: событие и, если задан, условие «приоритет = новый».
+            case "ticket_changed" when condition == "priority":
+            {
+                if (!IsAny(e.Value))
+                    return (null, null, Unsupported("Relayo cannot check the previous priority"));
+                var trigger = new RuleTrigger(RuleCatalog.PriorityChanged);
+                if (IsAny(e.NewValue))
+                    return (trigger, null, null);
+                var priority = Priority(e.NewValue);
+                return priority is null
+                    ? (null, null, Unsupported($"unknown priority “{Short(e.NewValue)}”"))
+                    : (trigger, new RuleCondition("priority", "eq", priority.ToString()), null);
+            }
+            // Тикет переоткрыт напоминанием.
+            case "reminder_run" when condition.Length == 0 && IsAny(e.Value):
+                return (new RuleTrigger(RuleCatalog.ReminderFired), null, null);
+
             // По времени: «прошло больше N» с последнего сообщения клиента или сотрудника — наши таймеры.
             case "last_client_commented_at" or "last_user_commented_at" when condition is "datetime_more_than" or "datetime_passed":
             {
@@ -234,17 +256,17 @@ public static partial class UsedeskRuleMapping
     {
         "ticket_changed" => condition.StartsWith("ticket_field", StringComparison.Ordinal) ? "custom fields are not in Relayo yet"
             : condition == "tags" ? "tags are not in Relayo yet"
-            : condition == "priority" ? "ticket priority is not in Relayo"
+            : condition == "priority" ? "unknown priority event"
             : "Relayo has no such event",
         "comment_from_agent" => "Relayo has no event for internal notes yet",
         "message_from_bot" => "Relayo has no event for bot messages",
-        "trigger" => "Relayo rules do not start other rules",
+        "trigger" => "Relayo has no “another rule ran” event (changes made by rules do start rules)",
         "always" => "Relayo has no “any change” event",
         "published_at" or "last_updated_at" => "Relayo has no timer from ticket creation or last change yet",
         "last_client_commented_at" or "last_user_commented_at" => "only “more than N” timers are supported",
         "message_from_client" or "message_from_agent" => "time conditions of events are not in Relayo yet",
         _ when target.StartsWith("sla", StringComparison.Ordinal) => "SLA is not in Relayo",
-        _ when target.Contains("reminder", StringComparison.Ordinal) => "reminders are not in Relayo",
+        _ when target.Contains("reminder", StringComparison.Ordinal) => "Relayo has no event for the time left before a reminder",
         _ => "Relayo has no such event",
     };
 
@@ -254,6 +276,17 @@ public static partial class UsedeskRuleMapping
         var target = c.Target.Trim();
         var op = c.Condition?.Trim() ?? string.Empty;
         string Unsupported(string why) => $"Condition “{target} {op} {Short(c.Value)}”: {why}";
+
+        // Условие без значения («-», «__no_value__», пусто) Usedesk считает выполненным (TriggerCondition::check): оно
+        // ничего не проверяет и пропускается. «0» — значение («без группы», «никому не назначен»). Флаги «да / нет»
+        // и текст сообщения сюда не относятся.
+        if (IsAny(c.Value) && op is not ("yes" or "no")
+            && (target is "status" or "assignee" or "group" or "channel" or "ticket_priority"
+                || target.StartsWith(FieldPrefix, StringComparison.Ordinal)))
+        {
+            notes.Add($"Condition “{target} {op}” has no value: Usedesk treats it as always met, it is not imported");
+            return (null, null);
+        }
 
         var equality = op switch
         {
@@ -312,9 +345,12 @@ public static partial class UsedeskRuleMapping
                     return (null, Unsupported("Relayo has no such text check"));
                 if (mapped == "regex")
                 {
+                    // Usedesk проверяет регулярки PHP (PCRE) без модификатора u: кириллицу там пишут как \x{0430}.
+                    // В .NET это \u0430.
+                    text = PcreCodePoint().Replace(text, m => "\\u" + m.Groups[1].Value.PadLeft(4, '0'));
                     if (!IsValidRegex(text))
                         return (null, Unsupported("the regular expression is not valid in Relayo"));
-                    notes.Add("Regular expressions: check that the MySQL pattern works the same in Relayo");
+                    notes.Add("Regular expressions: check that the Usedesk (PHP) pattern works the same in Relayo");
                 }
                 return (new RuleCondition("message_text", mapped, text), null);
             }
@@ -338,6 +374,35 @@ public static partial class UsedeskRuleMapping
                 var (value, valueProblem) = FieldValue(field, c.Value);
                 return value is null ? (null, Unsupported(valueProblem!)) : (new RuleCondition("ticket_field", fieldOp, value, field.Id), null);
             }
+            case "ticket_priority":
+            {
+                var priorityOp = op switch
+                {
+                    "ticket_priority_equals" or "equals" => "eq",
+                    "ticket_priority_not_equals" or "ticket_priority_is_not_equal" or "not_equals" => "neq",
+                    _ => null,
+                };
+                if (priorityOp is null)
+                    return (null, Unsupported("Relayo has no “higher / lower priority” check"));
+                var priority = Priority(c.Value);
+                return priority is null
+                    ? (null, Unsupported($"unknown priority “{Short(c.Value)}”"))
+                    : (new RuleCondition("priority", priorityOp, priority.ToString()), null);
+            }
+            // «Есть напоминание»: да / нет — в condition (yes / no), а иногда в value. Сколько осталось до напоминания
+            // (reminder_calendar_*, reminder_working_time_*) — нет.
+            case "reminder" or "ticket_reminder":
+            {
+                if (op.StartsWith("reminder_", StringComparison.Ordinal))
+                    return (null, Unsupported("Relayo cannot check the time left before a reminder"));
+                var answer = op is "yes" or "no" ? op : c.Value?.Trim().ToLowerInvariant();
+                return answer switch
+                {
+                    "yes" or "1" or "true" => (new RuleCondition("has_reminder", "eq", "true"), null),
+                    "no" or "0" or "false" => (new RuleCondition("has_reminder", "eq", "false"), null),
+                    _ => (null, Unsupported("unknown reminder check")),
+                };
+            }
             default:
                 return (null, Unsupported(ConditionProblem(target)));
         }
@@ -347,9 +412,7 @@ public static partial class UsedeskRuleMapping
     {
         _ when target.StartsWith("ticket_field", StringComparison.Ordinal) => "custom fields are not in Relayo yet",
         "tag" => "tags are not in Relayo yet",
-        "ticket_priority" => "ticket priority is not in Relayo",
         "sla_policy" => "SLA is not in Relayo",
-        "reminder" => "reminders are not in Relayo",
         "assignee_online_status" or "agents_online_status" => "agent online status is not in Relayo yet",
         "last_message_from" => "Relayo cannot check who wrote the last message yet",
         "attach" => "Relayo cannot check attachments in rules yet",
@@ -425,6 +488,20 @@ public static partial class UsedeskRuleMapping
             }
             case "client_vip":
                 return (new RuleAction("set_vip", IsNone(a.Value) || a.Value!.Trim() is "false" or "no" ? "false" : "true"), null);
+            case "update_priority":
+            {
+                var priority = Priority(a.Value);
+                return priority is null
+                    ? (null, Unsupported("unknown priority"))
+                    : (new RuleAction("set_priority", priority.ToString()), null);
+            }
+            case "reminders_add":
+            {
+                var (value, problem) = Reminder(a.Value, notes);
+                return value is null ? (null, Unsupported(problem!)) : (new RuleAction("set_reminder", value), null);
+            }
+            case "reminders_clear":
+                return (new RuleAction("clear_reminder"), null);
             default:
                 return (null, Unsupported(ActionProblem(type)));
         }
@@ -436,9 +513,7 @@ public static partial class UsedeskRuleMapping
         "add_tags" or "delete_tags" => "tags are not in Relayo yet",
         "assign_free_agent" or "assign_next_agent" => "Relayo distributes only among agents who are online",
         "user_message" => "notifications to agents are not in Relayo yet",
-        "update_priority" => "ticket priority is not in Relayo",
         "update_sla_policy" => "SLA is not in Relayo",
-        "reminders_add" or "reminders_clear" => "reminders are not in Relayo",
         "update_type" or "update_company" => "Relayo has no such action",
         _ => "Relayo has no such action",
     };
@@ -507,7 +582,78 @@ public static partial class UsedeskRuleMapping
     /// Интервал событий по времени: «5м», «12ч», «1д», «2h», «1d», «0д 0ч 0м 5с» → минуты. Секунд у наших таймеров нет:
     /// меньше минуты — 1 минута, с оговоркой.
     /// </summary>
-    internal static (int? Minutes, string? Problem) Interval(string? value, List<string> notes)
+    /// <summary>Приоритет Usedesk (low, medium, urgent, extreme) → наш.</summary>
+    internal static TicketPriority? Priority(string? value) => value?.Trim().ToLowerInvariant() switch
+    {
+        "low" => TicketPriority.Low,
+        "medium" => TicketPriority.Medium,
+        "urgent" => TicketPriority.Urgent,
+        "extreme" => TicketPriority.Extreme,
+        _ => null,
+    };
+
+    /// <summary>
+    /// Напоминание Usedesk (ActionRemindersAdd): {"value":"delay","offset":"12ч"} — через интервал,
+    /// {"value":"time","offset":"09:00"} — в ближайшие 09:00 по часовому поясу компании → значение действия set_reminder
+    /// (<see cref="ReminderSchedule"/>). На конкретную дату (date), повторяющиеся (repeat), по дням недели (day_of_week)
+    /// и «на следующий день» (next_day) в Relayo нет — правило выключенным; комментарий напоминания не переносится.
+    /// </summary>
+    internal static (string? Value, string? Problem) Reminder(string? json, List<string> notes)
+    {
+        var props = new Dictionary<string, string>(StringComparer.Ordinal);
+        try
+        {
+            using var doc = System.Text.Json.JsonDocument.Parse(json ?? string.Empty);
+            if (doc.RootElement.ValueKind == System.Text.Json.JsonValueKind.Object)
+                foreach (var p in doc.RootElement.EnumerateObject())
+                    props[p.Name] = p.Value.ValueKind switch
+                    {
+                        System.Text.Json.JsonValueKind.String => p.Value.GetString() ?? string.Empty,
+                        System.Text.Json.JsonValueKind.Null or System.Text.Json.JsonValueKind.False => string.Empty,
+                        System.Text.Json.JsonValueKind.Array => p.Value.GetArrayLength() == 0 ? string.Empty : p.Value.GetRawText(),
+                        _ => p.Value.GetRawText(),
+                    };
+        }
+        catch (System.Text.Json.JsonException)
+        {
+        }
+        // Пустое, «0» и false — признак не задан.
+        bool Set(string name) => props.TryGetValue(name, out var v) && v.Trim() is { Length: > 0 } t && t != "0" && t != "-";
+        if (Set("repeat"))
+            return (null, "repeating reminders are not in Relayo");
+        if (Set("day_of_week"))
+            return (null, "reminders on days of the week are not in Relayo");
+        if (Set("next_day"))
+            return (null, "reminders “on the next day” are not in Relayo");
+        if (Set("comment"))
+            notes.Add("Reminder comment: Relayo reminders have no comment, it is not imported");
+        var offset = props.GetValueOrDefault("offset");
+        switch (props.GetValueOrDefault("value"))
+        {
+            case "delay":
+            {
+                var (minutes, problem) = Interval(offset, notes, ReminderSchedule.MaxMinutes, "Reminder");
+                return minutes is null ? (null, problem) : (ReminderSchedule.After(minutes.Value), null);
+            }
+            case "time":
+            {
+                var value = ReminderSchedule.Normalize("at:" + offset?.Trim());
+                if (value is null)
+                    return (null, $"unknown time “{Short(offset)}”");
+                notes.Add($"Reminder at {offset!.Trim()}: the time of the company time zone (Settings → Company)");
+                return (value, null);
+            }
+            case "date":
+                return (null, "reminders on a date are not in Relayo");
+            default:
+                return (null, "unknown reminder format");
+        }
+    }
+
+    internal static (int? Minutes, string? Problem) Interval(string? value, List<string> notes) =>
+        Interval(value, notes, MaxMinutes, "Timer");
+
+    private static (int? Minutes, string? Problem) Interval(string? value, List<string> notes, int maxMinutes, string what)
     {
         var text = value?.Trim().ToLowerInvariant() ?? string.Empty;
         var parts = IntervalPart().Matches(text);
@@ -532,9 +678,11 @@ public static partial class UsedeskRuleMapping
         if (seconds <= 0)
             return (null, $"unknown interval “{Short(value)}”");
         if (seconds % 60 != 0)
-            notes.Add($"Timer {value!.Trim()}: Relayo timers count whole minutes");
+            notes.Add($"{what} {value!.Trim()}: Relayo counts whole minutes");
         var minutes = (int)Math.Min(int.MaxValue, Math.Max(1, (seconds + 59) / 60));
-        return minutes > MaxMinutes ? (null, "timers longer than 7 days are not supported") : (minutes, null);
+        return minutes > maxMinutes
+            ? (null, $"{what.ToLowerInvariant()}s longer than {maxMinutes / 60 / 24} days are not supported")
+            : (minutes, null);
     }
 
     /// <summary>HTML ответа Usedesk → текст: переносы строк сохраняются, теги и сущности — нет.</summary>
@@ -738,6 +886,9 @@ public static partial class UsedeskRuleMapping
 
     private static bool TryInt(string? value, out int id) =>
         int.TryParse(value?.Trim(), NumberStyles.None, CultureInfo.InvariantCulture, out id) && id > 0;
+
+    [GeneratedRegex(@"\\x\{([0-9A-Fa-f]{1,4})\}")]
+    private static partial Regex PcreCodePoint();
 
     private static bool IsValidRegex(string pattern)
     {

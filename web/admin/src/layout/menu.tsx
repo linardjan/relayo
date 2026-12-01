@@ -88,7 +88,7 @@ export const menu: MenuNode[] = [
     roles: admin,
     children: [
       { key: '/settings/sites', label: 'nav.sites', ready: true },
-      { key: '/settings/company', label: 'nav.company' },
+      { key: '/settings/company', label: 'nav.company', ready: true },
       { key: '/settings/office-hours', label: 'nav.officeHours' },
       { key: '/settings/lists', label: 'nav.lists' },
       { key: '/settings/csi', label: 'nav.csi' },
