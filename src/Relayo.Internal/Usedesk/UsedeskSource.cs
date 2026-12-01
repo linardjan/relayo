@@ -376,20 +376,34 @@ public sealed class UsedeskSource
         return chosen.Count == 0 ? null : string.Join(",", chosen.Select(a => a.ToString()));
     }
 
+    /// <summary>Попыток подключения: до сервера Usedesk по VPN подключение иногда не успевает за ConnectionTimeout.</summary>
+    internal const int ConnectAttempts = 3;
+
     private static async Task<MySqlConnection> OpenAsync(UsedeskLogin login, CancellationToken ct)
     {
-        var db = Connect(login, await ServerAddressesAsync(login.Host, ct));
-        try
+        var server = await ServerAddressesAsync(login.Host, ct);
+        for (var attempt = 1; ; attempt++)
         {
-            await db.OpenAsync(ct);
-            return db;
-        }
-        catch (MySqlException ex)
-        {
-            await db.DisposeAsync();
-            throw new DomainException(ErrorCodes.UsedeskUnavailable, $"Could not connect to the Usedesk database: {ex.Message}");
+            var db = Connect(login, server);
+            try
+            {
+                await db.OpenAsync(ct);
+                return db;
+            }
+            catch (MySqlException ex)
+            {
+                await db.DisposeAsync();
+                // Неверный пароль или база не повторяем: следующая попытка ответит тем же.
+                if (attempt >= ConnectAttempts || !IsTransientConnect(ex))
+                    throw new DomainException(ErrorCodes.UsedeskUnavailable,
+                        $"Could not connect to the Usedesk database: {ex.Message}" + (attempt > 1 ? $" ({attempt} attempts)" : ""));
+                await Task.Delay(TimeSpan.FromSeconds(attempt), ct);
+            }
         }
     }
+
+    internal static bool IsTransientConnect(MySqlException ex) =>
+        ex.IsTransient || ex.ErrorCode == MySqlErrorCode.UnableToConnectToHost;
 
     private static async Task<long> CountAsync(MySqlConnection db, string sql, int company, CancellationToken ct)
     {
