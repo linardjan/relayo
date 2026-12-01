@@ -3,7 +3,7 @@ import { CheckCircleOutlined, EyeInvisibleOutlined, FileOutlined, PaperClipOutli
 import { Fragment, useEffect, useRef, useState, type ReactNode } from 'react'
 import { useTranslation } from 'react-i18next'
 import { ApiError } from '../api/client'
-import { ticketsApi, type Attachment, type Channel, type ChatView, type OperatorMessage, type TicketDetails } from '../api/tickets'
+import { ticketsApi, type Attachment, type Channel, type ChatView, type MessageButton, type OperatorMessage, type TicketDetails } from '../api/tickets'
 import { errorText } from '../settings/errors'
 import { useAuth } from '../auth/AuthContext'
 import { ChannelIcon, PersonAvatar, formatTime, useDayLabel, useDuration, useNow } from './visuals'
@@ -145,7 +145,29 @@ function MessageItem({ message: m, clientLabel, clientSeed }: { message: Operato
         </div>
         <MessageAttachments items={m.attachments} />
         {m.text && <div className="msg-text">{m.text}</div>}
+        <MessageButtons items={m.buttons} />
       </div>
+    </div>
+  )
+}
+
+/** Кнопки автоответа, как их видел клиент: в виджете — кнопки, в Telegram — клавиатура, в WhatsApp — список. */
+export function MessageButtons({ items }: { items?: MessageButton[] | null }) {
+  const { t } = useTranslation()
+  if (!items?.length) return null
+  return (
+    <div className="msg-buttons" aria-label={t('inbox.buttons')}>
+      {items.map((b, i) =>
+        b.url ? (
+          <a key={i} className="msg-button" href={b.url} target="_blank" rel="noreferrer">
+            {b.text}
+          </a>
+        ) : (
+          <span key={i} className="msg-button">
+            {b.text}
+          </span>
+        ),
+      )}
     </div>
   )
 }

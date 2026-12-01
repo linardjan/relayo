@@ -16,7 +16,8 @@ public sealed record MessageView(
     string Text,
     DateTimeOffset CreatedAt,
     string? ClientMessageId,
-    IReadOnlyList<AttachmentView>? Attachments = null);
+    IReadOnlyList<AttachmentView>? Attachments = null,
+    IReadOnlyList<MessageButton>? Buttons = null);
 
 /// <summary>
 /// Кому из посетителей виджета доставить сообщение в реальном времени:
@@ -271,7 +272,7 @@ public sealed class WidgetConversationService(
         IReadOnlyList<AttachmentView>? files = null) => new(
         message.Id, message.ChatId, message.Author,
         message.Author == MessageAuthor.Operator ? operatorAlias : null,
-        message.Text, message.CreatedAt, message.ClientMessageId, files is { Count: > 0 } ? files : null);
+        message.Text, message.CreatedAt, message.ClientMessageId, files is { Count: > 0 } ? files : null, message.Buttons);
 
     internal Task<ClientIdentity?> FindVisitorAsync(Widget widget, string token, CancellationToken ct)
     {

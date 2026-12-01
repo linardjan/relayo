@@ -1760,3 +1760,20 @@ body,
     grid-template-columns: 1fr;
   }
 }
+
+/* Кнопки автоответа (меню бота): как их видел клиент. */
+.msg-buttons {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 6px;
+}
+
+.msg-button {
+  border: 1px solid #91caff;
+  color: #1677ff;
+  background: #fff;
+  border-radius: 12px;
+  padding: 2px 10px;
+  font-size: 12px;
+}

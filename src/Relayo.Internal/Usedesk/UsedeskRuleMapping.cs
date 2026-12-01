@@ -34,7 +34,9 @@ public sealed record UsedeskRuleLookups(
 /// не становятся — условие на такой тег переносится условием на поле.
 /// </summary>
 /// <param name="FieldId">null — поле ещё не перенесено.</param>
-public sealed record UsedeskFieldTag(Guid? FieldId, Guid? OptionId, string FieldName);
+/// <param name="Value">Значение поля в условии Relayo: id варианта, «true» у флажка, текст; null — поле не перенесено.</param>
+/// <param name="Text">Текстовое поле: ключ — «Поле:», значение — часть имени тега после двоеточия.</param>
+public sealed record UsedeskFieldTag(Guid? FieldId, string? Value, string FieldName, bool Text = false);
 
 /// <summary>Перенесённое доп. поле: id в Relayo, тип и варианты (ticket_field_options.id → id варианта).</summary>
 public sealed record UsedeskFieldLink(Guid Id, TicketFieldType Type, IReadOnlyDictionary<int, Guid> Options);
@@ -482,11 +484,14 @@ public static partial class UsedeskRuleMapping
         {
             case "create_comment" or "create_private_comment":
             {
-                var text = HtmlToText(a.Value);
+                var text = HtmlToText(CommentText(a.Value, notes));
                 if (text.Length == 0)
                     return (null, Unsupported("empty text"));
                 if (text.Length > Message.TextMaxLength)
                     return (null, Unsupported($"the text is longer than {Message.TextMaxLength} characters"));
+                // Кнопки чата ({{button:Текст;ссылка;blank}}) — меню бота: синтаксис тот же, Relayo понимает его сам.
+                if (type == "create_comment" && ChatButton().IsMatch(text))
+                    notes.Add("Chat buttons: buttons in the widget, a keyboard in Telegram, a list in WhatsApp");
                 // Подстановок Usedesk Relayo не знает: клиент увидел бы их как есть.
                 var unknown = Placeholders(text);
                 if (unknown.Count > 0)
@@ -734,11 +739,50 @@ public static partial class UsedeskRuleMapping
             : (minutes, null);
     }
 
+    /// <summary>
+    /// Текст ответа правила: бывает HTML, а бывает JSON {"message": "…", …} — тогда текст в message, остальные
+    /// непустые настройки ответа не переносятся (пометка).
+    /// </summary>
+    internal static string? CommentText(string? value, List<string> notes)
+    {
+        var v = value?.Trim();
+        if (v is null || !v.StartsWith('{'))
+            return value;
+        try
+        {
+            using var doc = JsonDocument.Parse(v);
+            if (doc.RootElement.ValueKind != JsonValueKind.Object
+                || !doc.RootElement.TryGetProperty("message", out var message) || message.ValueKind != JsonValueKind.String)
+                return value;
+            var other = doc.RootElement.EnumerateObject()
+                // «nothing» у add_attachments_from — без вложений, как и false у send_copy_emails.
+                .Where(p => p.Name != "message" && p.Value.ValueKind is not (JsonValueKind.Null or JsonValueKind.False)
+                            && !(p.Value.ValueKind == JsonValueKind.String && p.Value.GetString() == "nothing")
+                            && !(p.Value.ValueKind == JsonValueKind.String && p.Value.GetString()!.Length == 0)
+                            && !(p.Value.ValueKind == JsonValueKind.Array && p.Value.GetArrayLength() == 0))
+                .Select(p => p.Name).ToList();
+            if (other.Count > 0)
+                notes.Add($"Reply settings of Usedesk are not imported: {string.Join(", ", other)}");
+            return message.GetString();
+        }
+        catch (JsonException)
+        {
+            return value;
+        }
+    }
+
     /// <summary>HTML ответа Usedesk → текст: переносы строк сохраняются, теги и сущности — нет.</summary>
     internal static string HtmlToText(string? html)
     {
         if (string.IsNullOrWhiteSpace(html))
             return string.Empty;
+        // Ссылка: адрес не должен пропасть вместе с тегом — «текст (адрес)», если текст не сам адрес.
+        html = Link().Replace(html, m =>
+        {
+            var href = WebUtility.HtmlDecode(m.Groups[1].Value).Trim();
+            var label = WebUtility.HtmlDecode(Tag().Replace(m.Groups[2].Value, string.Empty)).Trim();
+            return label.Length == 0 || label == href || href.Length == 0 ? (label.Length > 0 ? label : href) : $"{label} ({href})";
+        });
         var text = BlockEnd().Replace(html.Replace("\r\n", "\n"), "\n");
         text = WebUtility.HtmlDecode(Tag().Replace(text, string.Empty)).Replace(' ', ' ');
         var lines = text.Split('\n').Select(l => Spaces().Replace(l, " ").Trim());
@@ -748,6 +792,8 @@ public static partial class UsedeskRuleMapping
     /// <summary>Подстановки в тексте, которых Relayo не знает: {{client_name}}, {client_name}, [client_name], %name%.</summary>
     internal static IReadOnlyList<string> Placeholders(string text) =>
         Placeholder().Matches(text).Select(m => m.Value)
+            // Кнопки чата — не переменная: их разметку Relayo понимает (ChatButtons).
+            .Where(v => !v.StartsWith("{{button:", StringComparison.OrdinalIgnoreCase))
             .Where(v => !(v.StartsWith('{') && !v.StartsWith("{{") && RuleMatcher.Variables.Contains(v[1..^1])))
             // %D0% — кусок URL-кодирования (кириллица в адресе запроса), а не переменная.
             .Where(v => !(v.Length == 4 && v[0] == '%' && Uri.IsHexDigit(v[1]) && Uri.IsHexDigit(v[2])))
@@ -761,7 +807,7 @@ public static partial class UsedeskRuleMapping
     /// </summary>
     public static IReadOnlyList<string> TagNames(UsedeskTrigger t, UsedeskRuleLookups lookups)
     {
-        bool FromField(string name) => lookups.FieldTags?.ContainsKey(name) == true;
+        bool FromField(string name) => FieldTag(name, lookups) is not null;
         var names = t.Actions.Where(a => a.Action.Trim() is "add_tags" or "delete_tags").SelectMany(a => TagList(a.Value))
             .Concat(t.Conditions.Where(c => c.Target.Trim() == "tag").Select(c => TagList(c.Value)).Where(n => n.Count == 1)
                 .Select(n => n[0]).Where(n => !FromField(n)))
@@ -799,16 +845,29 @@ public static partial class UsedeskRuleMapping
             .Where(p => p.Length > 0).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
     }
 
+    /// <summary>Тег, который ставит доп. поле с add_tag (<see cref="UsedeskFieldMapping.FieldTags"/>), или null.</summary>
+    internal static UsedeskFieldTag? FieldTag(string name, UsedeskRuleLookups lookups)
+    {
+        if (lookups.FieldTags is not { } tags)
+            return null;
+        if (tags.TryGetValue(name, out var tag) && !tag.Text)
+            return tag;
+        var colon = name.IndexOf(':');
+        return colon > 0 && colon < name.Length - 1 && tags.TryGetValue(name[..(colon + 1)], out var text) && text.Text
+            ? text with { Value = text.FieldId is null ? null : name[(colon + 1)..].Trim() }
+            : null;
+    }
+
     /// <summary>Условие «тег есть / нет». Тег доп. поля — условие «поле = вариант» (в Relayo значения полей не ставят теги).</summary>
     private static (RuleCondition? Condition, string? Problem) TagCondition(string name, string op, UsedeskRuleLookups lookups,
         List<string> notes)
     {
-        if (lookups.FieldTags?.TryGetValue(name, out var field) == true)
+        if (FieldTag(name, lookups) is { } field)
         {
-            if (field.FieldId is not { } fieldId || field.OptionId is not { } optionId)
+            if (field.FieldId is not { } fieldId || field.Value is not { } value)
                 return (null, $"tag “{Short(name)}” is set by the field “{field.FieldName}”: import Ticket fields first");
             notes.Add($"Tag “{name}” is set by the field “{field.FieldName}” in Usedesk: imported as a condition on the field");
-            return (new RuleCondition("ticket_field", op, optionId.ToString(), fieldId), null);
+            return (new RuleCondition("ticket_field", op, value, fieldId), null);
         }
         if (name.Length > Core.Tags.Tag.NameMaxLength)
             return (null, $"the tag is longer than {Core.Tags.Tag.NameMaxLength} characters");
@@ -1063,6 +1122,13 @@ public static partial class UsedeskRuleMapping
 
     [GeneratedRegex("<[^>]*>")]
     private static partial Regex Tag();
+
+    [GeneratedRegex(@"<a\b[^>]*?href\s*=\s*[""']([^""']*)[""'][^>]*>(.*?)</a>", RegexOptions.IgnoreCase | RegexOptions.Singleline)]
+    private static partial Regex Link();
+
+    /// <summary>Кнопка чата Usedesk: {{button:Текст;ссылка;blank}}.</summary>
+    [GeneratedRegex(@"\{\{button:[^}]*\}\}", RegexOptions.IgnoreCase)]
+    private static partial Regex ChatButton();
 
     [GeneratedRegex(@"[ \t]+")]
     private static partial Regex Spaces();

@@ -90,7 +90,8 @@
     "newCount_one": "{{count}} new",
     "newCount_other": "{{count}} new",
     "soundOn": "Turn on sound for new messages",
-    "soundOff": "Mute new message sound"
+    "soundOff": "Mute new message sound",
+    "buttons": "Buttons the client saw"
   },
   "common": {
     "comingSoon": "Coming soon",
@@ -708,7 +709,7 @@
     "empty": "No rules yet. Create the first one.",
     "manualTag": "manual",
     "dragHint": "Drag to change the order: rules apply from top to bottom",
-    "engineNote": "Rules apply from top to bottom on every event. Changes made by a rule (status, assignee, priority, custom field, tags) trigger the other rules; each rule runs at most once per event. Auto-replies: at most 3 per ticket per hour. Distribution assigns only agents who are online; if nobody is online, the ticket stays in the queue. The “Message out of office hours” event will work once office hours are set up.",
+    "engineNote": "Rules apply from top to bottom on every event. Changes made by a rule (status, assignee, priority, custom field, tags) trigger the other rules; each rule runs at most once per event. Auto-replies: at most 3 in a row until the client writes again. Distribution assigns only agents who are online; if nobody is online, the ticket stays in the queue. The “Message out of office hours” event will work once office hours are set up.",
     "new": "New rule",
     "edit": "Edit rule",
     "notFound": "Rule not found",
@@ -730,7 +731,7 @@
     "choose": "Choose…",
     "valuePlaceholder": "Value",
     "messagePlaceholder": "Message to the client",
-    "messageHelp": "This message is sent when the conditions are met. Variables: {client.name}, {operator.alias}, {ticket.number}, {ticket.url}, {field:<field id>}.",
+    "messageHelp": "This message is sent when the conditions are met. Variables: {client.name}, {operator.alias}, {ticket.number}, {ticket.url}, {field:<field id>}. Buttons: {{menu}} sends its text as the client message, {{link}} opens a link.",
     "noteHelp": "Only agents see this note in the ticket. Variables: {client.name}, {operator.alias}, {ticket.number}.",
     "history": "Change history",
     "noHistory": "No changes yet",

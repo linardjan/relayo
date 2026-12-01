@@ -152,6 +152,14 @@ message WidgetMessage {
   int64 created_at_unix_ms = 6;
   string client_message_id = 7;
   repeated WidgetAttachment attachments = 8;
+  // Кнопки ответа правила (меню бота).
+  repeated WidgetButton buttons = 9;
+}
+
+// Кнопка: нажатие отправляет text как сообщение посетителя; с url — открывает ссылку.
+message WidgetButton {
+  string text = 1;
+  string url = 2;
 }
 
 // Вложение: скачивается по временной ссылке из S3.

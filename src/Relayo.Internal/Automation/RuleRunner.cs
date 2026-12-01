@@ -114,7 +114,7 @@ public sealed class RuleRunner(IServiceScopeFactory scopes)
         foreach (var message in result.Messages)
         {
             if (message.Telegram is { } delivery)
-                await telegram.SendTextAsync(delivery.BotId, delivery.ChatId, delivery.Text);
+                await telegram.SendTextAsync(delivery.BotId, delivery.ChatId, delivery.Text, delivery.Buttons);
             if (message.WhatsApp is { } waDelivery)
                 await whatsApp.SendTextAsync(waDelivery.ChannelId, waDelivery.ChatJid, waDelivery.Text);
             // У внутренней заметки нет адресатов в виджете.

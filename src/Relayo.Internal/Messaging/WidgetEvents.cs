@@ -12,7 +12,8 @@ public sealed class WidgetEvents(IMessageBus bus)
 
     public static WidgetMessageDto ToDto(MessageView m) => new(
         m.Id, m.ChatId, AuthorCode(m.Author), m.AuthorName, m.Text, m.CreatedAt, m.ClientMessageId,
-        m.Attachments?.Select(a => new WidgetAttachmentDto(a.Id, a.FileName, a.ContentType, a.Size, a.Url)).ToList());
+        m.Attachments?.Select(a => new WidgetAttachmentDto(a.Id, a.FileName, a.ContentType, a.Size, a.Url)).ToList(),
+        m.Buttons?.Select(b => new WidgetButtonDto(b.Text, b.Url)).ToList());
 
     public static string AuthorCode(MessageAuthor author) => author switch
     {

@@ -65,14 +65,21 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
   await sleep(2000)
   check('substring match without word forms', (await history(v2)).some((m) => m.text === 'Refund reply'))
 
-  // 5. Лимит автоответов: 3 в час на тикет
+  // 5. Лимит автоответов: не больше 3 подряд без сообщения клиента. На каждое сообщение клиента ответ приходит
+  // (меню бота), а правило, шлющее 4 ответа разом, упирается в лимит.
   for (const r of (await call('GET', '/api/automation/rules')).body) await call('DELETE', `/api/automation/rules/${r.id}`)
-  await rule('Echo', { whenAll: [{ type: 'client_message' }], actions: [{ type: 'send_message', value: 'Echo' }] })
+  await rule('Echo', { whenAll: [{ type: 'client_message' }], whatAll: [{ field: 'message_text', operator: 'contains', value: 'spam' }], actions: [{ type: 'send_message', value: 'Echo' }] })
+  await rule('Flood', { whenAll: [{ type: 'client_message' }], whatAll: [{ field: 'message_text', operator: 'contains', value: 'flood' }],
+    actions: [1, 2, 3, 4].map((i) => ({ type: 'send_message', value: `Flood ${i}` })) })
   const v3 = await visitor()
-  for (let i = 0; i < 5; i++) { await say(v3, `spam ${i}`); await sleep(300) }
+  for (let i = 0; i < 5; i++) { await say(v3, `spam ${i}`); await sleep(700) }
   await sleep(2500)
   const echoes = (await history(v3)).filter((m) => m.text === 'Echo').length
-  check('auto-reply limit 3 per hour', echoes === 3, String(echoes))
+  check('every client message gets its auto-reply (bot menu)', echoes === 5, String(echoes))
+  await say(v3, 'flood')
+  await sleep(2500)
+  const floods = (await history(v3)).filter((m) => m.text.startsWith('Flood')).length
+  check('auto-reply limit: 3 in a row without a client message', floods === 3, String(floods))
 
   // 6. Защита от зацикливания и stop processing: правило меняет статус, правило на status_changed не срабатывает от него
   for (const r of (await call('GET', '/api/automation/rules')).body) await call('DELETE', `/api/automation/rules/${r.id}`)
@@ -285,7 +292,7 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
   // 9. Журнал
   const log = (await call('GET', '/api/automation/rules/log?days=1')).body
   check('execution log written', log.some((e) => e.ruleName === 'Deposit auto-reply' && e.applied) && log.some((e) => e.trigger.startsWith('no_operator_reply')))
-  check('limit recorded in log', log.some((e) => e.ruleName === 'Echo' && !e.applied && /limit/.test(e.details)))
+  check('limit recorded in log', log.some((e) => e.ruleName === 'Flood' && /limit of 3 auto-replies in a row/.test(e.details)))
 
   for (const r of (await call('GET', '/api/automation/rules')).body) await call('DELETE', `/api/automation/rules/${r.id}`)
   console.log(failed ? `${failed} FAILED` : 'ALL PASSED')

@@ -70,6 +70,13 @@ export interface Message {
   createdAt: string
   clientMessageId: string | null
   attachments?: Attachment[] | null
+  /** Кнопки ответа правила (меню бота): нажатие отправляет текст, со ссылкой — открывает её. */
+  buttons?: MessageButton[] | null
+}
+
+export interface MessageButton {
+  text: string
+  url: string | null
 }
 
 export interface Session {

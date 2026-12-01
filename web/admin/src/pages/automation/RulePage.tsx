@@ -372,7 +372,13 @@ function ActionEditor({ action, onChange }: { action: RuleAction; onChange: (a: 
             onChange={(e) => onChange({ ...action, value: e.target.value })}
           />
           <Typography.Text type="secondary" style={{ fontSize: 12 }}>
-            {t(action.type === 'add_note' ? 'rules.noteHelp' : 'rules.messageHelp')}
+            {action.type === 'add_note'
+              ? t('rules.noteHelp')
+              : t('rules.messageHelp', {
+                  menu: '{{button:Main menu}}',
+                  link: '{{button:Open site;https://example.com}}',
+                  interpolation: { escapeValue: false },
+                })}
           </Typography.Text>
         </div>
       ) : kind === 'None' ? (

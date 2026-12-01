@@ -189,6 +189,7 @@ internal sealed class InternalGatewayService(
             Size = a.Size,
             Url = a.Url ?? string.Empty,
         }));
+        message.Buttons.AddRange((m.Buttons ?? []).Select(b => new WidgetButton { Text = b.Text, Url = b.Url ?? string.Empty }));
         return message;
     }
 

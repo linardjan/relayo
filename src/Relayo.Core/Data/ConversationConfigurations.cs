@@ -158,6 +158,8 @@ internal sealed class ChatConfiguration : IEntityTypeConfiguration<Chat>
 
 internal sealed class MessageConfiguration : IEntityTypeConfiguration<Message>
 {
+    private static readonly JsonSerializerOptions ButtonsJson = new(JsonSerializerDefaults.Web);
+
     public void Configure(EntityTypeBuilder<Message> b)
     {
         // Таблица секционирована по created_at, см. миграцию и MessagePartitions.
@@ -171,6 +173,15 @@ internal sealed class MessageConfiguration : IEntityTypeConfiguration<Message>
         b.Ignore(m => m.IsAutomated);
         b.Ignore(m => m.IsInternal);
         b.Property(m => m.Visibility).HasConversion<string>().HasMaxLength(16);
+        // Кнопки — JSON: их немного, читаются только вместе с сообщением.
+        b.Property(m => m.Buttons).HasConversion(
+                v => v == null ? null : JsonSerializer.Serialize(v, ButtonsJson),
+                s => s == null ? null : JsonSerializer.Deserialize<List<MessageButton>>(s, ButtonsJson),
+                new Microsoft.EntityFrameworkCore.ChangeTracking.ValueComparer<List<MessageButton>?>(
+                    (x, y) => JsonSerializer.Serialize(x, ButtonsJson) == JsonSerializer.Serialize(y, ButtonsJson),
+                    v => v == null ? 0 : JsonSerializer.Serialize(v, ButtonsJson).GetHashCode(),
+                    v => v == null ? null : v.ToList()))
+            .HasColumnName("buttons");
         // Повторный импорт из Usedesk. Таблица секционирована, поэтому индекс с датой и не уникальный:
         // уникальность проверяет импорт.
         b.HasIndex(m => new { m.UsedeskId, m.CreatedAt }).HasFilter("usedesk_id IS NOT NULL");

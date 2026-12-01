@@ -60,6 +60,13 @@ export interface OperatorMessage {
   automated?: boolean
   attachments?: Attachment[] | null
   visibility: MessageVisibility
+  /** Кнопки автоответа (меню бота), которые видел клиент. */
+  buttons?: MessageButton[] | null
+}
+
+export interface MessageButton {
+  text: string
+  url: string | null
 }
 
 export interface Attachment {

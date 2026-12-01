@@ -69,7 +69,8 @@ public sealed record OperatorMessageView(
     Channel Channel,
     bool Automated = false,
     IReadOnlyList<AttachmentView>? Attachments = null,
-    MessageVisibility Visibility = MessageVisibility.Public);
+    MessageVisibility Visibility = MessageVisibility.Public,
+    IReadOnlyList<MessageButton>? Buttons = null);
 
 /// <param name="ReplyChannel">Куда уйдёт ответ оператора: в канал, из которого клиент написал последним (п. 3.2 ТЗ).</param>
 /// <param name="PageUrl">Страница сайта, с которой клиент начал писать в виджет.</param>
@@ -79,8 +80,9 @@ public sealed record ChatView(Guid Id, bool IsVerified, DateTimeOffset CreatedAt
 public sealed record TicketDetails(TicketSummary Ticket, ClientCard Client, IReadOnlyList<ChatView> Chats);
 
 /// <summary>Ответ нужно доставить в Telegram: через этого бота в этот чат. Без псевдонима — автоответ.</summary>
+/// <param name="Buttons">Кнопки автоответа: в Telegram — клавиатурой.</param>
 public sealed record TelegramDelivery(Guid BotId, long ChatId, string? OperatorAlias, string Text,
-    IReadOnlyList<StoredFile>? Files = null);
+    IReadOnlyList<StoredFile>? Files = null, IReadOnlyList<MessageButton>? Buttons = null);
 
 /// <summary>Ответ нужно доставить в WhatsApp: через этот номер компании в этот чат. Без псевдонима — автоответ.</summary>
 public sealed record WhatsAppDelivery(Guid ChannelId, string ChatJid, string? OperatorAlias, string Text,
@@ -321,7 +323,7 @@ public sealed class TicketService(RelayoDbContext db, WidgetConversationService 
                 select new OperatorMessageView(m.Id, m.ChatId, m.Author,
                     u == null ? (m.Author == MessageAuthor.Operator ? AutoReplyName : null) : u.FullName, m.Text,
                     m.CreatedAt, m.Channel, m.Author == MessageAuthor.Operator && m.OperatorId == null, null,
-                    m.Visibility))
+                    m.Visibility, m.Buttons))
             .Take(MessagesPerTicketLimit)
             .ToListAsync(ct);
 

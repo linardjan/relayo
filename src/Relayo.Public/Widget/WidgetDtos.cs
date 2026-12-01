@@ -55,5 +55,8 @@ internal static class WidgetMapping
         m.Attachments.Count == 0
             ? null
             : m.Attachments.Select(a => new WidgetAttachmentDto(Guid.Parse(a.Id), a.FileName, a.ContentType, a.Size,
-                string.IsNullOrEmpty(a.Url) ? null : a.Url)).ToList());
+                string.IsNullOrEmpty(a.Url) ? null : a.Url)).ToList(),
+        m.Buttons.Count == 0
+            ? null
+            : m.Buttons.Select(b => new WidgetButtonDto(b.Text, string.IsNullOrEmpty(b.Url) ? null : b.Url)).ToList());
 }

@@ -13,8 +13,8 @@ using Relayo.Core.Data;
 namespace Relayo.Core.Data.Migrations
 {
     [DbContext(typeof(RelayoDbContext))]
-    [Migration("20261201111918_Tags")]
-    partial class Tags
+    [Migration("20261201120943_Initial")]
+    partial class Initial
     {
         /// <inheritdoc />
         protected override void BuildTargetModel(ModelBuilder modelBuilder)
@@ -901,6 +901,10 @@ namespace Relayo.Core.Data.Migrations
                         .HasMaxLength(16)
                         .HasColumnType("nvarchar(16)")
                         .HasColumnName("author");
+
+                    b.Property<string>("Buttons")
+                        .HasColumnType("nvarchar(max)")
+                        .HasColumnName("buttons");
 
                     b.Property<string>("Channel")
                         .IsRequired()

@@ -12,7 +12,11 @@ public sealed record WidgetMessageDto(
     string Text,
     DateTimeOffset CreatedAt,
     string? ClientMessageId,
-    IReadOnlyList<WidgetAttachmentDto>? Attachments = null);
+    IReadOnlyList<WidgetAttachmentDto>? Attachments = null,
+    IReadOnlyList<WidgetButtonDto>? Buttons = null);
+
+/// <summary>Кнопка под сообщением: нажатие отправляет текст как сообщение посетителя; со ссылкой — открывает ссылку.</summary>
+public sealed record WidgetButtonDto(string Text, string? Url);
 
 /// <summary>Вложение сообщения: имя, тип, размер и временная ссылка на скачивание.</summary>
 public sealed record WidgetAttachmentDto(Guid Id, string FileName, string ContentType, long Size, string? Url);

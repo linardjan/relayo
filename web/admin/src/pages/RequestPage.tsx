@@ -12,7 +12,7 @@ import { TicketTags } from '../inbox/TicketTags'
 import { ticketsApi, type OperatorMessage, type TicketDetails, type TicketStatus, type TicketSummary } from '../api/tickets'
 import { useAuth } from '../auth/AuthContext'
 import { AliasModal } from '../inbox/AliasModal'
-import { Composer, MessageAttachments } from '../inbox/Conversation'
+import { Composer, MessageAttachments, MessageButtons } from '../inbox/Conversation'
 import { ChannelIcon, PersonAvatar } from '../inbox/visuals'
 import { statusColor } from '../inbox/status'
 import { PageHeader, SoonTag } from '../layout/Page'
@@ -311,6 +311,7 @@ function HistoryItem({ message: m, clientLabel, clientId, avatar }: { message: O
         <span className="history-time">{formatDateTime(m.createdAt)}</span>
       </div>
       {m.text && <div className="history-text">{m.text}</div>}
+      <MessageButtons items={m.buttons} />
       <MessageAttachments items={m.attachments} />
     </div>
   )

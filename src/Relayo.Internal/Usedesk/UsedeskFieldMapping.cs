@@ -16,25 +16,39 @@ public sealed record FieldMapping(string Name, TicketFieldType? Type, string? Pr
 public static class UsedeskFieldMapping
 {
     /// <summary>
-    /// Теги, которые в Usedesk ставят списки с add_tag: «Поле:вариант» и имя варианта → поле и вариант в Relayo
-    /// (null — поле ещё не перенесено).
-    /// Одно имя у вариантов разных полей — берётся первое.
+    /// Теги, которые в Usedesk ставят поля с add_tag (TicketFieldValue::checkTags): «Поле:значение».
+    /// Список — «Поле:вариант» и на всякий случай имя варианта → id варианта; флажок — «Поле:выбрано» → отмечен;
+    /// текст — ключ «Поле:» с <see cref="UsedeskFieldTag.Text"/>: значение — то, что после двоеточия.
+    /// null у поля или значения — поле ещё не перенесено. Одно имя у разных полей — берётся первое.
     /// </summary>
     public static IReadOnlyDictionary<string, UsedeskFieldTag> FieldTags(IEnumerable<UsedeskField> fields,
         IReadOnlyDictionary<int, UsedeskFieldLink> links)
     {
         var result = new Dictionary<string, UsedeskFieldTag>(StringComparer.OrdinalIgnoreCase);
-        foreach (var f in fields.Where(f => f.AddTag && f.TypeId is 2 or 4))
+        foreach (var f in fields.Where(f => f.AddTag))
         {
             var link = links.GetValueOrDefault(f.Id);
             var fieldName = string.Join(' ', f.Name.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries));
+            switch (f.TypeId)
+            {
+                case 1:
+                    result.TryAdd($"{fieldName}:", new UsedeskFieldTag(link?.Id, null, f.Name, Text: true));
+                    continue;
+                case 3:
+                    // Подпись «выбрано» — перевод Usedesk (mb_strtolower(trans('text.selected'))): русский и английский.
+                    foreach (var selected in new[] { "выбрано", "selected" })
+                        result.TryAdd($"{fieldName}:{selected}", new UsedeskFieldTag(link?.Id, Core.Fields.TicketFieldValue.Checked, f.Name));
+                    continue;
+                case not (2 or 4):
+                    continue;
+            }
             foreach (var o in f.Options)
             {
                 var name = string.Join(' ', (o.Value ?? string.Empty).Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries));
                 if (name.Length == 0)
                     continue;
                 // Guid.Empty — поле ещё не перенесено, но переносится вместе (предпросмотр, WithPending).
-                var tag = new UsedeskFieldTag(link?.Id, link is not null && link.Options.TryGetValue(o.Id, out var id) ? id : null, f.Name);
+                var tag = new UsedeskFieldTag(link?.Id, link is not null && link.Options.TryGetValue(o.Id, out var id) ? id.ToString() : null, f.Name);
                 // Usedesk пишет тег значения как «Поле:значение» (User_id:101294493); на всякий случай и просто значение.
                 result.TryAdd($"{fieldName}:{name}", tag);
                 result.TryAdd(name, tag);
@@ -46,7 +60,7 @@ public static class UsedeskFieldMapping
     /// <summary>Теги из условий показа поля («показывать, если у тикета тег X»): создаются до сопоставления, как у правил.</summary>
     public static IReadOnlyList<string> TagNames(UsedeskField f, UsedeskRuleLookups lookups) =>
         f.Conditions.Where(c => c.Target.Trim() == "tag").Select(c => UsedeskRuleMapping.TagList(c.Value)).Where(n => n.Count == 1)
-            .Select(n => n[0]).Where(n => lookups.FieldTags?.ContainsKey(n) != true && n.Length <= Core.Tags.Tag.NameMaxLength)
+            .Select(n => n[0]).Where(n => UsedeskRuleMapping.FieldTag(n, lookups) is null && n.Length <= Core.Tags.Tag.NameMaxLength)
             .Distinct(StringComparer.OrdinalIgnoreCase).ToList();
 
     public static FieldMapping Field(UsedeskField f)

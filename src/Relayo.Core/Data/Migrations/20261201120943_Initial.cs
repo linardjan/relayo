@@ -137,6 +137,19 @@ namespace Relayo.Core.Data.Migrations
                 });
 
             migrationBuilder.CreateTable(
+                name: "tags",
+                columns: table => new
+                {
+                    id = table.Column<Guid>(type: "uniqueidentifier", nullable: false),
+                    name = table.Column<string>(type: "nvarchar(255)", maxLength: 255, nullable: false),
+                    created_at = table.Column<DateTimeOffset>(type: "datetimeoffset", nullable: false)
+                },
+                constraints: table =>
+                {
+                    table.PrimaryKey("pk_tags", x => x.id);
+                });
+
+            migrationBuilder.CreateTable(
                 name: "ticket_fields",
                 columns: table => new
                 {
@@ -699,6 +712,31 @@ namespace Relayo.Core.Data.Migrations
                 });
 
             migrationBuilder.CreateTable(
+                name: "ticket_tags",
+                columns: table => new
+                {
+                    ticket_id = table.Column<Guid>(type: "uniqueidentifier", nullable: false),
+                    tag_id = table.Column<Guid>(type: "uniqueidentifier", nullable: false),
+                    created_at = table.Column<DateTimeOffset>(type: "datetimeoffset", nullable: false)
+                },
+                constraints: table =>
+                {
+                    table.PrimaryKey("pk_ticket_tags", x => new { x.ticket_id, x.tag_id });
+                    table.ForeignKey(
+                        name: "fk_ticket_tags_tags_tag_id",
+                        column: x => x.tag_id,
+                        principalTable: "tags",
+                        principalColumn: "id",
+                        onDelete: ReferentialAction.Cascade);
+                    table.ForeignKey(
+                        name: "fk_ticket_tags_tickets_ticket_id",
+                        column: x => x.ticket_id,
+                        principalTable: "tickets",
+                        principalColumn: "id",
+                        onDelete: ReferentialAction.Cascade);
+                });
+
+            migrationBuilder.CreateTable(
                 name: "widget_versions",
                 columns: table => new
                 {
@@ -759,7 +797,8 @@ namespace Relayo.Core.Data.Migrations
                     text = table.Column<string>(type: "nvarchar(max)", maxLength: 10000, nullable: false),
                     client_message_id = table.Column<string>(type: "nvarchar(64)", maxLength: 64, nullable: true, collation: "Latin1_General_100_BIN2"),
                     visibility = table.Column<string>(type: "nvarchar(16)", maxLength: 16, nullable: false, defaultValue: "Public"),
-                    usedesk_id = table.Column<int>(type: "int", nullable: true)
+                    usedesk_id = table.Column<int>(type: "int", nullable: true),
+                    buttons = table.Column<string>(type: "nvarchar(max)", nullable: true)
                 },
                 constraints: table =>
                 {
@@ -978,6 +1017,12 @@ namespace Relayo.Core.Data.Migrations
                 unique: true);
 
             migrationBuilder.CreateIndex(
+                name: "ix_tags_name",
+                table: "tags",
+                column: "name",
+                unique: true);
+
+            migrationBuilder.CreateIndex(
                 name: "ix_telegram_bots_site_id",
                 table: "telegram_bots",
                 column: "site_id");
@@ -1039,6 +1084,11 @@ namespace Relayo.Core.Data.Migrations
                 column: "usedesk_id",
                 unique: true,
                 filter: "usedesk_id IS NOT NULL");
+
+            migrationBuilder.CreateIndex(
+                name: "ix_ticket_tags_tag_id_ticket_id",
+                table: "ticket_tags",
+                columns: new[] { "tag_id", "ticket_id" });
 
             migrationBuilder.CreateIndex(
                 name: "ix_tickets_client_id_status",
@@ -1201,6 +1251,9 @@ namespace Relayo.Core.Data.Migrations
                 name: "ticket_field_values");
 
             migrationBuilder.DropTable(
+                name: "ticket_tags");
+
+            migrationBuilder.DropTable(
                 name: "usedesk_connection");
 
             migrationBuilder.DropTable(
@@ -1220,6 +1273,9 @@ namespace Relayo.Core.Data.Migrations
 
             migrationBuilder.DropTable(
                 name: "ticket_field_options");
+
+            migrationBuilder.DropTable(
+                name: "tags");
 
             migrationBuilder.DropTable(
                 name: "client_identities");

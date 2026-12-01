@@ -19,8 +19,10 @@ public sealed record TelegramFile(string StorageKey, string FileName, string Con
 /// Сообщение для отправки в Telegram. Идёт через durable-очередь: переживает перезапуск сервиса.
 /// Текст (если есть) уходит первым, затем файлы по порядку. Если текста нет, подпись получает первый файл.
 /// </summary>
+/// <param name="Buttons">Кнопки автоответа (<see cref="TelegramBotApi.Keyboard"/>).</param>
+/// <param name="RemoveKeyboard">Убрать клавиатуру меню бота: так уходит ответ оператора.</param>
 public sealed record SendTelegramMessage(Guid BotId, long ChatId, string Html, IReadOnlyList<TelegramFile>? Files = null,
-    string? FirstCaptionHtml = null);
+    string? FirstCaptionHtml = null, IReadOnlyList<Core.Conversations.MessageButton>? Buttons = null, bool RemoveKeyboard = false);
 
 /// <summary>Исходящие сообщения в Telegram: очередь с лимитом на каждого бота и каждый чат (п. 3.4 ТЗ).</summary>
 public sealed class TelegramOutbox(IMessageBus bus)
@@ -30,9 +32,23 @@ public sealed class TelegramOutbox(IMessageBus bus)
     /// <summary>Telegram принимает до 4096 символов: длинный ответ уходит несколькими сообщениями.</summary>
     private const int ChunkLength = 3500;
 
-    public async Task SendTextAsync(Guid botId, long chatId, string text)
+    /// <param name="buttons">Кнопки автоответа. Клавиатура одна на сообщение: если есть кнопки без ссылки, ссылки
+    /// уходят строками в тексте.</param>
+    public async Task SendTextAsync(Guid botId, long chatId, string text,
+        IReadOnlyList<Core.Conversations.MessageButton>? buttons = null)
     {
-        await bus.PublishAsync(new SendTelegramMessage(botId, chatId, Escape(text)));
+        var html = Escape(text);
+        if (buttons is { Count: > 0 } && buttons.Any(b => b.Url is null))
+        {
+            var links = buttons.Where(b => b.Url is not null).Select(b => $"<a href=\"{Escape(b.Url!)}\">{Escape(b.Text)}</a>").ToList();
+            if (links.Count > 0)
+                html = (html.Length > 0 ? html + "\n\n" : string.Empty) + string.Join("\n", links);
+            buttons = buttons.Where(b => b.Url is null).ToList();
+        }
+        // Telegram не отправляет клавиатуру без текста.
+        if (html.Length == 0 && buttons is { Count: > 0 })
+            html = "👇";
+        await bus.PublishAsync(new SendTelegramMessage(botId, chatId, html, Buttons: buttons is { Count: > 0 } ? buttons : null));
     }
 
     /// <summary>
@@ -55,7 +71,9 @@ public sealed class TelegramOutbox(IMessageBus bus)
         {
             var html = i == 0 ? $"<b>{Escape(alias)}</b>\n{Escape(chunks[i])}" : Escape(chunks[i]);
             var last = i == chunks.Count - 1;
-            await bus.PublishAsync(new SendTelegramMessage(botId, chatId, html, last && telegramFiles.Count > 0 ? telegramFiles : null));
+            // Ответ оператора убирает клавиатуру меню бота, если она была.
+            await bus.PublishAsync(new SendTelegramMessage(botId, chatId, html, last && telegramFiles.Count > 0 ? telegramFiles : null,
+                RemoveKeyboard: i == 0));
         }
     }
 
@@ -256,7 +274,8 @@ public sealed class SendTelegramMessageHandler(
         }
 
         if (!string.IsNullOrEmpty(message.Html))
-            await SendAsync(message, () => api.SendMessageAsync(token, message.ChatId, message.Html, ct), ct);
+            await SendAsync(message, () => api.SendMessageAsync(token, message.ChatId, message.Html, ct,
+                TelegramBotApi.Keyboard(message.Buttons, message.RemoveKeyboard)), ct);
 
         var caption = message.FirstCaptionHtml;
         foreach (var file in message.Files ?? [])

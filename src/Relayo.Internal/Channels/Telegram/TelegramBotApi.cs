@@ -55,9 +55,29 @@ public sealed partial class TelegramBotApi(IHttpClientFactory httpClients)
         CallAsync<TgUpdate[]>(token, "getUpdates",
             new { offset, timeout = PollTimeoutSeconds, allowed_updates = AllowedUpdates }, ct);
 
-    public Task<TgMessage> SendMessageAsync(string token, long chatId, string html, CancellationToken ct) =>
+    /// <param name="replyMarkup">Клавиатура (<see cref="Keyboard"/>) или null.</param>
+    public Task<TgMessage> SendMessageAsync(string token, long chatId, string html, CancellationToken ct, object? replyMarkup = null) =>
         CallAsync<TgMessage>(token, "sendMessage",
-            new { chat_id = chatId, text = html, parse_mode = "HTML", link_preview_options = new { is_disabled = true } }, ct);
+            new { chat_id = chatId, text = html, parse_mode = "HTML", link_preview_options = new { is_disabled = true }, reply_markup = replyMarkup }, ct);
+
+    /// <summary>
+    /// Кнопки автоответа: без ссылок — обычная клавиатура (нажатие приходит сообщением с текстом кнопки, как в виджете),
+    /// со ссылками — кнопки-ссылки под сообщением. null у <paramref name="buttons"/> и <paramref name="remove"/> — клавиатуру
+    /// убрать (ответ оператора: меню бота больше не нужно).
+    /// </summary>
+    public static object? Keyboard(IReadOnlyList<Core.Conversations.MessageButton>? buttons, bool remove = false)
+    {
+        if (buttons is not { Count: > 0 })
+            return remove ? new { remove_keyboard = true } : null;
+        if (buttons.All(b => b.Url is not null))
+            return new { inline_keyboard = buttons.Select(b => new[] { new { text = b.Text, url = b.Url } }).ToArray() };
+        return new
+        {
+            keyboard = buttons.Where(b => b.Url is null).Select(b => new[] { new { text = b.Text } }).ToArray(),
+            resize_keyboard = true,
+            one_time_keyboard = true,
+        };
+    }
 
     /// <summary>
     /// Файл: картинка — sendPhoto (Telegram покажет её в чате), остальное — sendDocument.

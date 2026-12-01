@@ -389,6 +389,9 @@ public sealed class Message
 
     public bool IsInternal => Visibility == MessageVisibility.Internal;
 
+    /// <summary>Кнопки под сообщением (меню бота в ответе правила, <see cref="ChatButtons"/>); null — нет.</summary>
+    public List<MessageButton>? Buttons { get; private set; }
+
     public static Message FromVisitor(Chat chat, Guid visitorIdentityId, string text, string? clientMessageId,
         DateTimeOffset now) => FromClient(chat, visitorIdentityId, Channel.Widget, text, clientMessageId, now);
 
@@ -418,13 +421,15 @@ public sealed class Message
     /// <summary>
     /// Автоответ правила: автор — оператор без конкретного сотрудника. Клиент видит его от имени поддержки.
     /// </summary>
-    public static Message FromAutomation(Chat chat, string text, Channel channel, DateTimeOffset now) => new()
+    public static Message FromAutomation(Chat chat, string text, Channel channel, DateTimeOffset now,
+        IReadOnlyList<MessageButton>? buttons = null) => new()
     {
         ChatId = chat.Id,
         Author = MessageAuthor.Operator,
         Channel = channel,
         Text = text,
         CreatedAt = now,
+        Buttons = buttons is { Count: > 0 } ? buttons.ToList() : null,
     };
 
     public bool IsAutomated => Author == MessageAuthor.Operator && OperatorId is null;

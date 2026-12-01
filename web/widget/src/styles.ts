@@ -56,6 +56,11 @@ svg { display: block; }
 .in { align-self: flex-start; display: flex; align-items: flex-end; gap: 10px; max-width: 90%; }
 .in .bubble { max-width: none; background: #fff; color: #111; }
 .in strong { display: block; font-size: 13px; margin-bottom: 4px; }
+.in .bubble a { color: ${accent}; }
+.buttons { display: flex; flex-direction: column; align-items: flex-start; gap: 6px; margin: -4px 0 0 34px; max-width: 85%; }
+.buttons button, .buttons a { border: 1px solid ${accent}; color: ${accent}; background: #fff; border-radius: 16px;
+  padding: 7px 14px; font: inherit; font-size: 13px; line-height: 1.3; text-align: left; text-decoration: none; cursor: pointer; }
+.buttons button:hover, .buttons a:hover { background: ${accent}; color: #fff; }
 .avatar { width: 24px; height: 24px; flex-shrink: 0; border-radius: 50%; background: ${accent}; color: #fff;
   display: grid; place-items: center; margin-bottom: 5px; }
 .system { align-self: center; color: #81899e; font-size: 12px; text-align: center; padding: 0 12px; }

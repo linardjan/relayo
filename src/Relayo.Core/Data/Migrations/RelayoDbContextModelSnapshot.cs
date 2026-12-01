@@ -899,6 +899,10 @@ namespace Relayo.Core.Data.Migrations
                         .HasColumnType("nvarchar(16)")
                         .HasColumnName("author");
 
+                    b.Property<string>("Buttons")
+                        .HasColumnType("nvarchar(max)")
+                        .HasColumnName("buttons");
+
                     b.Property<string>("Channel")
                         .IsRequired()
                         .HasMaxLength(16)

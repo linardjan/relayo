@@ -1,6 +1,6 @@
 import { Fragment } from 'preact'
 import { useEffect, useRef, useState } from 'preact/hooks'
-import type { Attachment, LauncherItem, WidgetOptions } from './api'
+import type { Attachment, LauncherItem, MessageButton, WidgetOptions } from './api'
 import type { Controller, ViewMessage } from './controller'
 import { textsFor, type Texts } from './texts'
 
@@ -265,8 +265,17 @@ function Panel({ controller, state, t, options }: { controller: Controller; stat
       </header>
       <div class="messages" ref={listRef} aria-live="polite">
         {config.greeting && <Incoming name={options.operatorName || config.title} text={config.greeting} />}
-        {state.messages.map((m) => (
-          <Message key={m.id} message={m} t={t} name={operatorName(m)} maxMb={Math.round(maxBytes / 1024 / 1024)} onRetry={() => void controller.send(m.text, [], m)} />
+        {state.messages.map((m, i) => (
+          <Message
+            key={m.id}
+            message={m}
+            t={t}
+            name={operatorName(m)}
+            maxMb={Math.round(maxBytes / 1024 / 1024)}
+            onRetry={() => void controller.send(m.text, [], m)}
+            // Кнопки меню работают только у последнего сообщения: дальше разговор уже ушёл вперёд.
+            onPress={i === state.messages.length - 1 ? (text) => void controller.send(text) : undefined}
+          />
         ))}
         {state.connecting && <div class="notice">{t.connecting}</div>}
         {state.error && <div class="error">{t.loadFailed}</div>}
@@ -339,9 +348,22 @@ function Panel({ controller, state, t, options }: { controller: Controller; stat
   )
 }
 
-function Message({ message: m, t, name, maxMb, onRetry }: { message: ViewMessage; t: Texts; name: string; maxMb: number; onRetry: () => void }) {
+function Message({ message: m, t, name, maxMb, onRetry, onPress }: {
+  message: ViewMessage
+  t: Texts
+  name: string
+  maxMb: number
+  onRetry: () => void
+  onPress?: (text: string) => void
+}) {
   if (m.author === 'system') return <div class="system">{m.text}</div>
-  if (m.author === 'operator') return <Incoming name={name} text={m.text} at={m.createdAt} attachments={m.attachments} t={t} />
+  if (m.author === 'operator')
+    return (
+      <>
+        <Incoming name={name} text={m.text} at={m.createdAt} attachments={m.attachments} t={t} />
+        <Buttons items={m.buttons} onPress={onPress} />
+      </>
+    )
 
   const reason =
     m.errorCode === 'attachment_too_large' ? t.fileTooLarge.replace('{mb}', String(maxMb))
@@ -376,10 +398,55 @@ function Incoming({ name, text, at, attachments, t }: { name: string; text: stri
       <div class="bubble">
         <strong>{name}</strong>
         {t && <Attachments items={attachments} t={t} />}
-        {text}
+        <Linked text={text} />
         {at && <time>{formatTime(at)}</time>}
       </div>
     </div>
+  )
+}
+
+/**
+ * Кнопки под ответом: без ссылки — отправляют свой текст (как будто его ввёл посетитель), со ссылкой — открывают её.
+ * У старых сообщений кнопки без ссылки не показываются.
+ */
+function Buttons({ items, onPress }: { items?: MessageButton[] | null; onPress?: (text: string) => void }) {
+  const shown = (items ?? []).filter((b) => b.url || onPress)
+  if (shown.length === 0) return null
+  return (
+    <div class="buttons">
+      {shown.map((b, i) =>
+        b.url ? (
+          <a key={i} href={b.url} target="_blank" rel="noopener noreferrer">
+            {b.text}
+          </a>
+        ) : (
+          <button key={i} type="button" onClick={() => onPress?.(b.text)}>
+            {b.text}
+          </button>
+        ),
+      )}
+    </div>
+  )
+}
+
+const URL_PATTERN = /(https?:\/\/[^\s<>"]+[^\s<>".,;:!?)\]}'])/g
+
+/** Текст с кликабельными ссылками: в ответах бывают адреса сайтов и приложений. */
+function Linked({ text }: { text: string }) {
+  const parts = text.split(URL_PATTERN)
+  if (parts.length === 1) return <>{text}</>
+  return (
+    <>
+      {parts.map((p, i) =>
+        i % 2 === 1 ? (
+          <a key={i} href={p} target="_blank" rel="noopener noreferrer">
+            {p}
+          </a>
+        ) : (
+          p
+        ),
+      )}
+    </>
   )
 }
 

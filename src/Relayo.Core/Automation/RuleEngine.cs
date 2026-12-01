@@ -50,7 +50,9 @@ public sealed record RuleRunResult(Guid TicketId, bool TicketChanged, IReadOnlyL
 /// доп. поле, теги), — тоже события: после прохода по ним проверяются остальные правила (цепочка, как в Usedesk).
 /// Зациклиться цепочка не может: за один запуск каждое правило срабатывает не больше одного раза. Правила
 /// с <see cref="Rule.IgnoreRuleChanges"/> на изменения других правил не запускаются.
-/// Автоответов не больше <see cref="MaxAutoRepliesPerHour"/> на тикет в час.
+/// Автоответов подряд, без сообщения клиента между ними, не больше <see cref="MaxAutoRepliesInARow"/>: меню бота
+/// (каждое нажатие — сообщение клиента) работает сколько угодно долго, а правила без участия клиента
+/// (таймеры, цепочки) не засыпают его сообщениями.
 /// </summary>
 public sealed class RuleEngine(
     RelayoDbContext db,
@@ -65,7 +67,7 @@ public sealed class RuleEngine(
     TimeProvider time,
     ILogger<RuleEngine> logger)
 {
-    public const int MaxAutoRepliesPerHour = 3;
+    public const int MaxAutoRepliesInARow = 3;
     public const string NoOperatorReply = "no_operator_reply";
     public const string NoClientReply = "no_client_reply";
 
@@ -226,9 +228,9 @@ public sealed class RuleEngine(
             switch (action.Type)
             {
                 case "send_message":
-                    if (await AutoRepliesLastHourAsync(ticket, ct) + run.Messages.Count >= MaxAutoRepliesPerHour)
+                    if (await AutoRepliesInARowAsync(ticket, ct) >= MaxAutoRepliesInARow)
                     {
-                        skipped.Add($"send_message: limit of {MaxAutoRepliesPerHour} auto-replies per hour");
+                        skipped.Add($"send_message: limit of {MaxAutoRepliesInARow} auto-replies in a row without a client message");
                         break;
                     }
                     var text = RuleMatcher.Render(action.Value ?? string.Empty, await VariablesAsync(run, ct));
@@ -553,7 +555,9 @@ public sealed class RuleEngine(
     {
         var chat = ticket.Chats.FirstOrDefault(c => c.Id == chatId) ?? ticket.Chats.MaxBy(c => c.LastMessageAt)!;
         var route = await tickets.ReplyRouteAsync(chat.Id, ct);
-        var message = Message.FromAutomation(chat, text, route.Channel, now);
+        // Кнопки ({{button:…}}, как в Usedesk) — отдельно от текста.
+        var (body, buttons) = ChatButtons.Extract(text);
+        var message = Message.FromAutomation(chat, body, route.Channel, now, buttons);
         db.Messages.Add(message);
         chat.OnMessage(now);
         await db.SaveChangesAsync(ct);
@@ -561,10 +565,11 @@ public sealed class RuleEngine(
         return new AutomatedMessage(
             WidgetConversationService.ToView(message, null),
             new OperatorMessageView(message.Id, chat.Id, message.Author, TicketService.AutoReplyName, message.Text,
-                message.CreatedAt, message.Channel, Automated: true),
+                message.CreatedAt, message.Channel, Automated: true, Buttons: message.Buttons),
             await widgets.GetRecipientsAsync(chat, ct),
-            route.Telegram is { } t ? new TelegramDelivery(t.BotId, t.ChatId, null, text) : null,
-            route.WhatsApp is { } w ? new WhatsAppDelivery(w.ChannelId, w.ChatJid, null, text) : null);
+            route.Telegram is { } t ? new TelegramDelivery(t.BotId, t.ChatId, null, body, Buttons: buttons) : null,
+            // В WhatsApp кнопок нет: пункты меню — списком под текстом.
+            route.WhatsApp is { } w ? new WhatsAppDelivery(w.ChannelId, w.ChatJid, null, ChatButtons.AsText(body, buttons)) : null);
     }
 
     /// <summary>Внутренняя заметка правила: в чате, куда писал клиент, без автора-сотрудника, клиенту не видна.</summary>
@@ -581,11 +586,16 @@ public sealed class RuleEngine(
             null, null);
     }
 
-    private async Task<int> AutoRepliesLastHourAsync(Ticket ticket, CancellationToken ct)
+    /// <summary>
+    /// Автоответы после последнего сообщения клиента, включая отправленные в этом запуске (они уже сохранены).
+    /// Ответы сотрудников и заметки не считаются.
+    /// </summary>
+    private async Task<int> AutoRepliesInARowAsync(Ticket ticket, CancellationToken ct)
     {
-        var since = time.GetUtcNow().AddHours(-1);
         var chatIds = ticket.Chats.Select(c => c.Id).ToList();
-        return await db.Messages.CountAsync(m => chatIds.Contains(m.ChatId) && m.CreatedAt >= since
+        var lastClient = await db.Messages.Where(m => chatIds.Contains(m.ChatId) && m.Author == MessageAuthor.Client)
+            .MaxAsync(m => (DateTimeOffset?)m.CreatedAt, ct);
+        return await db.Messages.CountAsync(m => chatIds.Contains(m.ChatId) && (lastClient == null || m.CreatedAt > lastClient)
                                                  && m.Author == MessageAuthor.Operator && m.OperatorId == null
                                                  && m.Visibility == MessageVisibility.Public, ct);
     }
