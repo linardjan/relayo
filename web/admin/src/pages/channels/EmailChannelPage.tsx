@@ -152,7 +152,7 @@ export function EmailChannelPage() {
 
         <SectionCard title={t('email.connections')}>
           <Typography.Paragraph type="secondary">{t('email.onlyNewEmails')}</Typography.Paragraph>
-          <Alert type="info" showIcon title={t('email.receivingSoon')} style={{ marginBottom: 16 }} />
+          <Alert type="info" showIcon title={t('email.repliesSoon')} style={{ marginBottom: 16 }} />
           <div className="mail-connections">
             <Connection side="imap" title={t('email.incoming')} protocol="IMAP" saved={channel?.imap} />
             <Connection side="smtp" title={t('email.outgoing')} protocol="SMTP" saved={channel?.smtp} />
@@ -160,6 +160,18 @@ export function EmailChannelPage() {
           {channel && (
             <Form.Item label={t('ldap.status')}>
               <StatusBox ok={channel.lastCheckOk} at={channel.lastCheckAt} text={channel.lastCheckMessage ?? t('ldap.notChecked')} />
+            </Form.Item>
+          )}
+          {channel && (
+            // Приём писем: последний опрос ящика (только у включённого канала).
+            <Form.Item label={t('email.receiving')}>
+              <StatusBox
+                ok={channel.lastPollAt ? channel.lastPollError === null : null}
+                at={channel.lastPollAt}
+                text={
+                  !channel.isEnabled ? t('email.receivingDisabled') : channel.lastPollError ?? (channel.lastPollAt ? t('email.receivingOk') : t('email.receivingNotYet'))
+                }
+              />
             </Form.Item>
           )}
         </SectionCard>

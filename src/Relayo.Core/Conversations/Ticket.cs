@@ -371,6 +371,7 @@ public enum Channel
     Widget,
     Telegram,
     WhatsApp,
+    Email,
 }
 
 /// <summary>

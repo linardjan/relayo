@@ -27,7 +27,7 @@ public class UsedeskImportRunTests
     {
         Users = new Dictionary<int, Guid> { [451] = Agent451, [452] = Agent452 },
         Groups = new Dictionary<int, Guid> { [52] = Group52 },
-        Channels = new Dictionary<int, string> { [11] = "widget:site" },
+        Channels = new Dictionary<int, string> { [11] = "widget:site", [136] = "email:mail136" },
         EmailChannels = new HashSet<int> { 136 },
         UsedeskChannels = new Dictionary<int, UsedeskChannelRef>
         {
@@ -130,8 +130,6 @@ public class UsedeskImportRunTests
     }
 
     [Theory]
-    [InlineData("136", "does not receive email yet")]
-    [InlineData("170", "does not receive email yet")]
     [InlineData("148", "Relayo has no api channels")]
     [InlineData("38", "deleted in Usedesk")]
     public void Not_a_channel_without_tickets_is_always_met(string id, string why)
@@ -143,13 +141,26 @@ public class UsedeskImportRunTests
         Assert.Contains(m.Notes, n => n.Contains(why));
     }
 
-    [Fact]
-    public void Email_channel_required_by_all_conditions_disables_the_rule()
+    [Theory]
+    [InlineData("equals", "eq")]
+    [InlineData("not_equals", "neq")]
+    public void Imported_email_channel_is_a_channel_condition(string op, string expected)
     {
-        var m = Map([new("and", "message_from_client", null, null, null)], [new("and", "channel", null, "equals", "136")]);
+        // Писем Relayo пока не принимает: условие переносится как есть и заработает вместе с почтой.
+        var m = Map([new("and", "message_from_client", null, null, null)], [new("and", "channel", null, op, "136")]);
+
+        Assert.True(m.Complete, string.Join("; ", m.Missing));
+        Assert.Equal([new RuleCondition("channel", expected, "email:mail136")], m.Input.Definition.WhatAll);
+        Assert.Contains(m.Notes, n => n.Contains("does not receive email yet"));
+    }
+
+    [Fact]
+    public void Email_channel_that_is_not_imported_waits_for_the_channels_import()
+    {
+        var m = Map([new("and", "message_from_client", null, null, null)], [new("and", "channel", null, "equals", "170")]);
 
         Assert.False(m.Complete);
-        Assert.Contains("does not receive email yet", m.Missing[0]);
+        Assert.Contains("“Почта Backoffice” (email) is not imported yet", m.Missing[0]);
     }
 
     [Fact]
@@ -176,7 +187,7 @@ public class UsedeskImportRunTests
         var (conditions, skipped) = UsedeskFieldMapping.Conditions(field, Lookups);
 
         Assert.Empty(skipped);
-        Assert.Equal([new RuleCondition("channel", "neq", "widget:site")], conditions.All);
+        Assert.Equal([new RuleCondition("channel", "neq", "email:mail136"), new RuleCondition("channel", "neq", "widget:site")], conditions.All);
     }
 
     [Fact]
@@ -365,5 +376,16 @@ public class UsedeskImportRunTests
         Assert.False(M("agents_online", "neq", $"user:{other},group:{Group52}"));
         Assert.True(M("assignee_online", "eq", "true") == false);
         Assert.True(RuleMatcher.Matches(new RuleCondition("assignee_online", "eq", "true"), ctx with { AssigneeId = Agent452 }, false, true));
+    }
+
+    [Fact]
+    public void Agent_note_event_with_a_field_is_the_note_event_and_the_field_condition()
+    {
+        // Правило «Перевод в ожидание ответа 1st Line UZ»: заметка сотрудника, поле 41 = 355.
+        var m = Map([new("and", "comment_from_agent", "ticket_field__41", null, "355")]);
+
+        Assert.True(m.Complete, string.Join("; ", m.Missing));
+        Assert.Equal([new RuleTrigger(RuleCatalog.NoteAdded)], m.Input.Definition.WhenAll);
+        Assert.Equal([new RuleCondition("ticket_field", "eq", Option355.ToString(), Field41)], m.Input.Definition.WhatAll);
     }
 }

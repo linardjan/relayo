@@ -166,6 +166,21 @@ services:
       - samba-var:/usr/local/samba/var
       - ./tools/test-ad:/seed:ro
 
+  # Тестовый почтовый сервер (GreenMail) для проверки приёма писем. Только с профилем "mail".
+  # IMAP без шифрования — 3143, SMTP — 3025; ящик support@relayo.test, пароль TEST_MAIL_PASSWORD.
+  mail:
+    image: greenmail/standalone:2.1.2
+    restart: unless-stopped
+    profiles: ["mail"]
+    environment:
+      GREENMAIL_OPTS: >-
+        -Dgreenmail.setup.test.smtp -Dgreenmail.setup.test.imap -Dgreenmail.hostname=0.0.0.0
+        -Dgreenmail.users=support:${TEST_MAIL_PASSWORD:-mail-test-password}@relayo.test -Dgreenmail.users.login=email
+        -Dgreenmail.verbose
+    ports:
+      - "${TEST_MAIL_IMAP_PORT:-3143}:3143"
+      - "${TEST_MAIL_SMTP_PORT:-3025}:3025"
+
   # Тестовая БД Usedesk (MySQL) для проверки импорта. Только с профилем "usedesk".
   # Схема и фейковые данные — tools/usedesk-mock, загружаются при первом запуске.
   usedesk-mysql:

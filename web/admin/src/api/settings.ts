@@ -179,6 +179,9 @@ export interface EmailChannel {
   lastCheckOk: boolean | null
   lastCheckMessage: string | null
   createdAt: string
+  /** Когда Relayo последний раз читал ящик и почему не смог (null — прочитал). */
+  lastPollAt: string | null
+  lastPollError: string | null
 }
 
 export interface MailServerInput {

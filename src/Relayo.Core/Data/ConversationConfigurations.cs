@@ -251,6 +251,7 @@ internal sealed class EmailChannelConfiguration : IEntityTypeConfiguration<Email
         b.Property(c => c.Name).HasMaxLength(EmailChannel.NameMaxLength);
         b.Property(c => c.Quoting).HasConversion<string>().HasMaxLength(16);
         b.Property(c => c.LastCheckMessage).HasMaxLength(EmailChannel.CheckMessageMaxLength);
+        b.Property(c => c.LastPollError).HasMaxLength(EmailChannel.CheckMessageMaxLength);
         b.HasIndex(c => c.UsedeskChannelId).IsUnique().HasFilter("usedesk_channel_id IS NOT NULL");
         b.ComplexProperty(c => c.Imap, s => MailServer(s, "imap"));
         b.ComplexProperty(c => c.Smtp, s => MailServer(s, "smtp"));
@@ -519,5 +520,28 @@ internal sealed class ClientCompanyConfiguration : IEntityTypeConfiguration<Clie
         b.Property(c => c.AvatarKey).HasMaxLength(Client.AvatarKeyMaxLength).IsCaseSensitive();
         b.HasIndex(c => c.Name);
         b.HasIndex(c => c.UsedeskId).IsUnique().HasFilter("usedesk_id IS NOT NULL");
+    }
+}
+
+internal sealed class EmailMessageConfiguration : IEntityTypeConfiguration<EmailMessage>
+{
+    public void Configure(EntityTypeBuilder<EmailMessage> b)
+    {
+        b.HasKey(m => m.Id);
+        b.Property(m => m.Direction).HasConversion<string>().HasMaxLength(16);
+        b.Property(m => m.HeaderMessageId).HasMaxLength(EmailMessage.HeaderMaxLength);
+        b.Property(m => m.HeaderHash).HasMaxLength(64).IsFixedLength().IsCaseSensitive();
+        b.Property(m => m.InReplyTo).HasMaxLength(EmailMessage.HeaderMaxLength);
+        b.Property(m => m.From).HasMaxLength(EmailMessage.AddressesMaxLength);
+        b.Property(m => m.To).HasMaxLength(EmailMessage.AddressesMaxLength);
+        b.Property(m => m.Cc).HasMaxLength(EmailMessage.AddressesMaxLength);
+        b.Property(m => m.Subject).HasMaxLength(EmailMessage.HeaderMaxLength);
+        // Повтор письма в ящике — то же письмо; цепочки ищутся по Message-ID на любом ящике.
+        b.HasIndex(m => new { m.ChannelId, m.HeaderHash }).IsUnique();
+        b.HasIndex(m => m.HeaderHash);
+        b.HasIndex(m => m.TicketId);
+        b.HasIndex(m => m.MessageId);
+        b.HasOne<Ticket>().WithMany().HasForeignKey(m => m.TicketId).OnDelete(DeleteBehavior.Cascade);
+        b.HasOne<EmailChannel>().WithMany().HasForeignKey(m => m.ChannelId).OnDelete(DeleteBehavior.Restrict);
     }
 }

@@ -110,6 +110,8 @@ if (settings.WhatsAppGateway is { } whatsAppGateway)
 }
 builder.Services.AddSingleton<WhatsAppGateway>();
 builder.Services.AddScoped<Relayo.Internal.Channels.Email.EmailChannelChecker>();
+// Приём писем: чтение ящиков включённых почтовых каналов.
+builder.Services.AddHostedService<Relayo.Internal.Channels.Email.EmailPollingService>();
 // Временный импорт из Usedesk (MySQL): подключение задаётся в админке.
 builder.Services.AddSingleton<Relayo.Internal.Usedesk.UsedeskSource>();
 builder.Services.AddScoped<Relayo.Internal.Usedesk.UsedeskImportService>();

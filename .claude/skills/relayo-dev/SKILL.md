@@ -80,6 +80,7 @@ Internal применяет миграции и DevSeed при старте; Pub
 | Компании клиентов: форма, клиент в компании, запросы компании, правило «изменить компанию», аватар, удаление | `node tools/checks/companies.cjs` |
 | Цепочки правил: изменения от правил, защита от зацикливания, «не запускать от других правил» | `node tools/checks/chains.cjs` |
 | Почтовый канал: настройки и проверка входа на поддельные IMAP/SMTP | `node tools/checks/email.cjs` |
+| Приём писем в тикеты (тестовый почтовый сервер: `docker compose --profile mail up -d mail`, `EMAIL_POLL_SECONDS=5`; ~1,5 мин) | `node tools/checks/email-receive.cjs` |
 | Импорт из Usedesk (тестовая MySQL: `docker compose --profile usedesk up -d usedesk-mysql`) | `node tools/checks/usedesk-import.cjs` |
 | Telegram (обновления подделываются через вебхук Public) | `node tools/checks/telegram.cjs` |
 | Канал WhatsApp «только ссылка» и переход из виджета на wa.me | `node tools/checks/whatsapp.cjs` |

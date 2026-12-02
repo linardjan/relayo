@@ -39,7 +39,7 @@ export interface ClientProfileInput {
 
 export interface ClientDetails {
   client: ClientSummary
-  identities: { id: string; type: 'Visitor' | 'Telegram' | 'WhatsApp'; displayName: string | null; isVerified: boolean; createdAt: string; lastSeenAt: string }[]
+  identities: { id: string; type: 'Visitor' | 'Telegram' | 'WhatsApp' | 'Email'; displayName: string | null; isVerified: boolean; createdAt: string; lastSeenAt: string }[]
   tickets: {
     id: string
     number: number

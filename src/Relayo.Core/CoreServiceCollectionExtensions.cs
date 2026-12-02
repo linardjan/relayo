@@ -38,6 +38,7 @@ public static class CoreServiceCollectionExtensions
         services.AddScoped<Channels.WhatsAppChannelService>();
         services.AddScoped<Channels.WhatsAppConversationService>();
         services.AddScoped<Channels.EmailChannelService>();
+        services.AddScoped<Channels.EmailConversationService>();
         services.AddScoped<WidgetPublisher>();
         services.AddScoped<UserAdminService>();
         services.AddSingleton<Directory.LdapDirectory>();

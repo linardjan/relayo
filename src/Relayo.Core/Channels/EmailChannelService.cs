@@ -21,7 +21,9 @@ public sealed record EmailChannelView(
     DateTimeOffset? LastCheckAt,
     bool? LastCheckOk,
     string? LastCheckMessage,
-    DateTimeOffset CreatedAt);
+    DateTimeOffset CreatedAt,
+    DateTimeOffset? LastPollAt = null,
+    string? LastPollError = null);
 
 /// <param name="Password">Пусто при изменении — оставить сохранённый пароль.</param>
 public sealed record MailServerInput(string Email, string Host, int Port, MailSecurity Security, string? Username,
@@ -79,9 +81,13 @@ public sealed class EmailChannelService(RelayoDbContext db, SecretProtector prot
         return await GetAsync(channel.Id, ct);
     }
 
+    /// <summary>Канал с принятыми письмами не удаляется (на него ссылаются тикеты и ответы): его выключают.</summary>
     public async Task DeleteAsync(Guid channelId, CancellationToken ct)
     {
-        db.EmailChannels.Remove(await FindAsync(channelId, ct));
+        var channel = await FindAsync(channelId, ct);
+        if (await db.EmailMessages.AnyAsync(m => m.ChannelId == channelId, ct))
+            throw new DomainException(ErrorCodes.HasHistory, "The channel has emails in tickets: disable it instead of deleting");
+        db.EmailChannels.Remove(channel);
         await db.SaveChangesAsync(ct);
     }
 
@@ -138,5 +144,5 @@ public sealed class EmailChannelService(RelayoDbContext db, SecretProtector prot
 
     private static EmailChannelView ToView(EmailChannel c, string siteCode) =>
         new(c.Id, c.Name, c.SiteId, siteCode, c.IsEnabled, c.ForwardCreatesTicket, c.Quoting, View(c.Imap), View(c.Smtp),
-            c.LastCheckAt, c.LastCheckOk, c.LastCheckMessage, c.CreatedAt);
+            c.LastCheckAt, c.LastCheckOk, c.LastCheckMessage, c.CreatedAt, c.LastPollAt, c.LastPollError);
 }

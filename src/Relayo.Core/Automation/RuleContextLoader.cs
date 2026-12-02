@@ -39,6 +39,8 @@ public sealed class RuleContextLoader(RelayoDbContext db)
             { Type: IdentityType.Visitor, WidgetId: { } widgetId } => $"widget:{widgetId}",
             { Type: IdentityType.Telegram, ChannelId: { } botId } => $"telegram:{botId}",
             { Type: IdentityType.WhatsApp, ChannelId: { } whatsAppId } => $"whatsapp:{whatsAppId}",
+            // Ящик, на который пришло последнее письмо клиента.
+            { Type: IdentityType.Email, ChannelId: { } emailId } => $"email:{emailId}",
             _ => null,
         };
 

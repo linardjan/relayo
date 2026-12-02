@@ -11,7 +11,7 @@ namespace Relayo.Internal.Usedesk;
 /// <summary>
 /// Что уже перенесено в Relayo: на это ссылаются условия и действия правил.
 /// <paramref name="Channels"/> — company_email_channels.id → ключ канала правил (widget:…, telegram:…, whatsapp:…);
-/// <paramref name="EmailChannels"/> — перенесённые почтовые каналы: условий по ним в правилах пока нет;
+/// <paramref name="EmailChannels"/> — перенесённые почтовые каналы (их ключи «email:…» — и в <paramref name="Channels"/>);
 /// <paramref name="Fields"/> — перенесённые доп. поля (ticket_fields.id);
 /// <paramref name="Tags"/> — теги Relayo по имени (без учёта регистра): их создают до сопоставления (<see cref="UsedeskRuleMapping.TagNames"/>);
 /// <paramref name="FieldTags"/> — теги, которые в Usedesk ставит значение доп. поля (add_tag): имя варианта → поле и вариант;
@@ -352,8 +352,8 @@ public static partial class UsedeskRuleMapping
                     ? (null, null, Unsupported(valueProblem!))
                     : (trigger, new RuleCondition("ticket_field", "eq", value, field.Id), null);
             }
-            // Сообщение с полем у события («сообщение клиента, ticket_field__134 → 1»): событие и условие «поле = значение».
-            case "message_from_client" or "message_from_agent" when condition.StartsWith(FieldPrefix, StringComparison.Ordinal):
+            // Сообщение или заметка с полем у события («сообщение клиента, ticket_field__134 → 1»): событие и условие «поле = значение».
+            case "message_from_client" or "message_from_agent" or "comment_from_agent" when condition.StartsWith(FieldPrefix, StringComparison.Ordinal):
             {
                 var (field, problem) = Field(condition, lookups);
                 if (field is null)
@@ -365,8 +365,15 @@ public static partial class UsedeskRuleMapping
                 if (value is null)
                     return (null, null, Unsupported(valueProblem!));
                 notes.Add("Message event with a field: imported as the event and the condition “field = value”");
-                return (new RuleTrigger(e.Target.Trim() == "message_from_client" ? "client_message" : "operator_replied"),
-                    new RuleCondition("ticket_field", "eq", value, field.Id), null);
+                var kind = e.Target.Trim() switch
+                {
+                    "message_from_client" => "client_message",
+                    "message_from_agent" => "operator_replied",
+                    _ => RuleCatalog.NoteAdded,
+                };
+                if (kind == RuleCatalog.NoteAdded)
+                    notes.Add("Internal note event: only notes written by agents, notes added by rules do not start rules");
+                return (new RuleTrigger(kind), new RuleCondition("ticket_field", "eq", value, field.Id), null);
             }
 
             // Смена приоритета сотрудником: событие и, если задан, условие «приоритет = новый».
@@ -530,15 +537,15 @@ public static partial class UsedeskRuleMapping
                 if (!TryInt(c.Value, out var id))
                     return (null, Unsupported("unknown channel format"));
                 if (lookups.Channels.TryGetValue(id, out var key))
+                {
+                    if (key.StartsWith("email:", StringComparison.Ordinal))
+                        notes.Add("Email channel condition: Relayo does not receive email yet, the condition works once it does");
                     return (new RuleCondition("channel", equality, key), null);
-                if (lookups.EmailChannels.Contains(id))
-                    return (null, Unsupported("rule conditions on email channels are not in Relayo yet"));
+                }
                 if (lookups.UsedeskChannels?.TryGetValue(id, out var channel) == true)
-                    return (null, Unsupported(channel.Platform.Trim().ToLowerInvariant() == "email"
-                        ? $"channel #{id} “{channel.Name}” (email): rule conditions on email channels are not in Relayo yet"
-                        : IsRelayoPlatform(channel.Platform)
-                            ? $"channel #{id} “{channel.Name}” ({channel.Platform}) is not imported yet (import Channels first)"
-                            : $"channel #{id} “{channel.Name}” ({channel.Platform}) is not available in Relayo"));
+                    return (null, Unsupported(IsRelayoPlatform(channel.Platform)
+                        ? $"channel #{id} “{channel.Name}” ({channel.Platform}) is not imported yet (import Channels first)"
+                        : $"channel #{id} “{channel.Name}” ({channel.Platform}) is not available in Relayo"));
                 return (null, Unsupported($"channel #{id} is not imported yet"));
             }
             // «Тег равен» — у тикета есть тег, «не равен» — нет.
@@ -705,16 +712,11 @@ public static partial class UsedeskRuleMapping
             || !TryInt(c.Value, out var id) || lookups.Channels.ContainsKey(id))
             return null;
         if (!all.TryGetValue(id, out var channel))
-            return lookups.EmailChannels.Contains(id) ? (id, null, EmailNotYet) : (id, null, "the channel is deleted in Usedesk");
+            return (id, null, "the channel is deleted in Usedesk");
         if (channel.Deleted)
             return (id, channel.Name, "the channel is deleted in Usedesk");
-        if (lookups.EmailChannels.Contains(id) || channel.Platform.Trim().Equals("email", StringComparison.OrdinalIgnoreCase))
-            return (id, channel.Name, EmailNotYet);
         return IsRelayoPlatform(channel.Platform) ? null : (id, channel.Name, $"Relayo has no {channel.Platform} channels");
     }
-
-    /// <summary>Почта: каналы переносятся, но письма Relayo пока не принимает — тикетов из почты нет.</summary>
-    private const string EmailNotYet = "Relayo does not receive email yet (check the rule when email is enabled)";
 
     /// <summary>Виды каналов Usedesk, которые есть в Relayo (или переносятся): виджет, Telegram, WhatsApp, почта.</summary>
     private static bool IsRelayoPlatform(string platform) =>

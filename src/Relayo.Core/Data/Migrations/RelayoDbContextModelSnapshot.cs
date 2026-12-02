@@ -336,6 +336,14 @@ namespace Relayo.Core.Data.Migrations
                         .HasColumnType("bit")
                         .HasColumnName("forward_creates_ticket");
 
+                    b.Property<long?>("ImapLastUid")
+                        .HasColumnType("bigint")
+                        .HasColumnName("imap_last_uid");
+
+                    b.Property<long?>("ImapUidValidity")
+                        .HasColumnType("bigint")
+                        .HasColumnName("imap_uid_validity");
+
                     b.Property<bool>("IsEnabled")
                         .HasColumnType("bit")
                         .HasColumnName("is_enabled");
@@ -352,6 +360,15 @@ namespace Relayo.Core.Data.Migrations
                     b.Property<bool?>("LastCheckOk")
                         .HasColumnType("bit")
                         .HasColumnName("last_check_ok");
+
+                    b.Property<DateTimeOffset?>("LastPollAt")
+                        .HasColumnType("datetimeoffset")
+                        .HasColumnName("last_poll_at");
+
+                    b.Property<string>("LastPollError")
+                        .HasMaxLength(1000)
+                        .HasColumnType("nvarchar(1000)")
+                        .HasColumnName("last_poll_error");
 
                     b.Property<string>("Name")
                         .IsRequired()
@@ -461,6 +478,102 @@ namespace Relayo.Core.Data.Migrations
                         .HasFilter("usedesk_channel_id IS NOT NULL");
 
                     b.ToTable("email_channels", (string)null);
+                });
+
+            modelBuilder.Entity("Relayo.Core.Channels.EmailMessage", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uniqueidentifier")
+                        .HasColumnName("id");
+
+                    b.Property<string>("Cc")
+                        .HasMaxLength(4000)
+                        .HasColumnType("nvarchar(4000)")
+                        .HasColumnName("cc");
+
+                    b.Property<Guid>("ChannelId")
+                        .HasColumnType("uniqueidentifier")
+                        .HasColumnName("channel_id");
+
+                    b.Property<DateTimeOffset>("CreatedAt")
+                        .HasColumnType("datetimeoffset")
+                        .HasColumnName("created_at");
+
+                    b.Property<string>("Direction")
+                        .IsRequired()
+                        .HasMaxLength(16)
+                        .HasColumnType("nvarchar(16)")
+                        .HasColumnName("direction");
+
+                    b.Property<string>("From")
+                        .IsRequired()
+                        .HasMaxLength(4000)
+                        .HasColumnType("nvarchar(4000)")
+                        .HasColumnName("from");
+
+                    b.Property<string>("HeaderHash")
+                        .IsRequired()
+                        .HasMaxLength(64)
+                        .HasColumnType("nchar(64)")
+                        .HasColumnName("header_hash")
+                        .IsFixedLength()
+                        .UseCollation("Latin1_General_100_BIN2");
+
+                    b.Property<string>("HeaderMessageId")
+                        .IsRequired()
+                        .HasMaxLength(998)
+                        .HasColumnType("nvarchar(998)")
+                        .HasColumnName("header_message_id");
+
+                    b.Property<string>("Html")
+                        .HasColumnType("nvarchar(max)")
+                        .HasColumnName("html");
+
+                    b.Property<string>("InReplyTo")
+                        .HasMaxLength(998)
+                        .HasColumnType("nvarchar(998)")
+                        .HasColumnName("in_reply_to");
+
+                    b.Property<Guid?>("MessageId")
+                        .HasColumnType("uniqueidentifier")
+                        .HasColumnName("message_id");
+
+                    b.Property<string>("References")
+                        .HasColumnType("nvarchar(max)")
+                        .HasColumnName("references");
+
+                    b.Property<string>("Subject")
+                        .HasMaxLength(998)
+                        .HasColumnType("nvarchar(998)")
+                        .HasColumnName("subject");
+
+                    b.Property<Guid>("TicketId")
+                        .HasColumnType("uniqueidentifier")
+                        .HasColumnName("ticket_id");
+
+                    b.Property<string>("To")
+                        .HasMaxLength(4000)
+                        .HasColumnType("nvarchar(4000)")
+                        .HasColumnName("to");
+
+                    b.HasKey("Id")
+                        .HasName("pk_email_messages");
+
+                    b.HasIndex("HeaderHash")
+                        .HasDatabaseName("ix_email_messages_header_hash");
+
+                    b.HasIndex("MessageId")
+                        .HasDatabaseName("ix_email_messages_message_id");
+
+                    b.HasIndex("TicketId")
+                        .HasDatabaseName("ix_email_messages_ticket_id");
+
+                    b.HasIndex("ChannelId", "HeaderHash")
+                        .IsUnique()
+                        .HasDatabaseName("ix_email_messages_channel_id_header_hash");
+
+                    b.ToTable("email_messages", (string)null);
                 });
 
             modelBuilder.Entity("Relayo.Core.Channels.TelegramBot", b =>
@@ -2368,6 +2481,23 @@ namespace Relayo.Core.Data.Migrations
                         .OnDelete(DeleteBehavior.Restrict)
                         .IsRequired()
                         .HasConstraintName("fk_email_channels_sites_site_id");
+                });
+
+            modelBuilder.Entity("Relayo.Core.Channels.EmailMessage", b =>
+                {
+                    b.HasOne("Relayo.Core.Channels.EmailChannel", null)
+                        .WithMany()
+                        .HasForeignKey("ChannelId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired()
+                        .HasConstraintName("fk_email_messages_email_channels_channel_id");
+
+                    b.HasOne("Relayo.Core.Conversations.Ticket", null)
+                        .WithMany()
+                        .HasForeignKey("TicketId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired()
+                        .HasConstraintName("fk_email_messages_tickets_ticket_id");
                 });
 
             modelBuilder.Entity("Relayo.Core.Channels.TelegramBot", b =>

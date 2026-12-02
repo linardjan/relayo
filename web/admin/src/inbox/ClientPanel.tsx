@@ -17,7 +17,7 @@ import { ChannelIcon, PersonAvatar } from './visuals'
 
 const OPEN_KEY = 'relayo:client-panel-sections'
 
-const identityChannel = { Visitor: 'Widget', Telegram: 'Telegram', WhatsApp: 'WhatsApp' } as const
+const identityChannel = { Visitor: 'Widget', Telegram: 'Telegram', WhatsApp: 'WhatsApp', Email: 'Email' } as const
 
 /** Правая панель: кто клиент, через какие каналы пишет и какие у него ещё тикеты. */
 export function ClientPanel({ details }: { details: TicketDetails }) {

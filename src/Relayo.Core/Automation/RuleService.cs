@@ -399,6 +399,9 @@ public sealed class RuleService(RelayoDbContext db, Security.SecretProtector pro
             "widget" => await db.Widgets.AnyAsync(w => w.Id == id, ct),
             "telegram" => await db.TelegramBots.AnyAsync(b => b.Id == id, ct),
             "whatsapp" => await db.WhatsAppChannels.AnyAsync(c => c.Id == id, ct),
+            // Почтовый канал: письма Relayo пока не принимает — условие начнёт выполняться, когда появятся тикеты из почты
+            // (их ключ канала — «email:<id>», RuleContextLoader).
+            "email" => await db.EmailChannels.AnyAsync(c => c.Id == id, ct),
             _ => false,
         };
     }

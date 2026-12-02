@@ -133,6 +133,9 @@ public enum IdentityType
     Visitor,
     Telegram,
     WhatsApp,
+
+    /// <summary>Адрес почты на сайте: письма с него на любой ящик сайта — один клиент.</summary>
+    Email,
 }
 
 /// <summary>
@@ -228,6 +231,32 @@ public sealed class ClientIdentity
         CreatedAt = now,
         LastSeenAt = now,
     };
+
+    /// <param name="channelId">Ящик, на который пришло последнее письмо: через него отвечать.</param>
+    public static ClientIdentity CreateEmail(Guid siteId, Guid channelId, string address, DateTimeOffset now) => new()
+    {
+        Type = IdentityType.Email,
+        SiteId = siteId,
+        ChannelId = channelId,
+        ExternalId = EmailExternalId(siteId, address),
+        CreatedAt = now,
+        LastSeenAt = now,
+    };
+
+    /// <summary>
+    /// «id сайта:адрес» (адрес в нижнем регистре); длинный адрес — его SHA-256, чтобы уложиться в <see cref="ExternalIdMaxLength"/>.
+    /// </summary>
+    public static string EmailExternalId(Guid siteId, string address)
+    {
+        address = address.Trim().ToLowerInvariant();
+        var id = $"{siteId:N}:{address}";
+        return id.Length <= ExternalIdMaxLength
+            ? id
+            : $"{siteId:N}:#" + Convert.ToHexStringLower(System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(address)));
+    }
+
+    /// <summary>Письмо пришло на другой ящик сайта: отвечать теперь через него.</summary>
+    public void UseChannel(Guid channelId) => ChannelId = channelId;
 
     /// <summary>У каждого номера компании своя переписка с человеком: «id канала:JID чата».</summary>
     public static string WhatsAppExternalId(Guid channelId, string chatJid) => $"{channelId:N}:{chatJid}";

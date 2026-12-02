@@ -30,7 +30,8 @@ public sealed record InternalSettings(
     AttachmentLimits Attachments,
     RedisSettings? Redis,
     WhatsAppGatewaySettings? WhatsAppGateway = null,
-    string? AdminBaseUrl = null)
+    string? AdminBaseUrl = null,
+    TimeSpan? EmailPollInterval = null)
 {
     public static InternalSettings Load(IConfiguration configuration, bool isDevelopment)
     {
@@ -84,7 +85,9 @@ public sealed record InternalSettings(
             RedisSettings.Load(config),
             LoadWhatsAppGateway(config),
             // Ссылка на тикет в текстах и запросах правил ({ticket.url}).
-            LoadAdminBaseUrl(config));
+            LoadAdminBaseUrl(config),
+            // Как часто читать почтовые ящики (5-600 секунд).
+            TimeSpan.FromSeconds(Math.Clamp(config.Int("EMAIL_POLL_SECONDS", 30), 5, 600)));
 
         config.ThrowIfInvalid();
         return settings;

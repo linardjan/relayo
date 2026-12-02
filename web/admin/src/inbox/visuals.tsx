@@ -1,5 +1,5 @@
 import { Avatar, Tooltip } from 'antd'
-import { MessageOutlined, SendOutlined, WhatsAppOutlined } from '@ant-design/icons'
+import { MailOutlined, MessageOutlined, SendOutlined, WhatsAppOutlined } from '@ant-design/icons'
 import { useEffect, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import type { Channel } from '../api/tickets'
@@ -32,6 +32,7 @@ const channelIcon: Record<Channel, { icon: React.ReactNode; color: string }> = {
   Widget: { icon: <MessageOutlined />, color: '#e5a33d' },
   Telegram: { icon: <SendOutlined />, color: '#229ed9' },
   WhatsApp: { icon: <WhatsAppOutlined />, color: '#25d366' },
+  Email: { icon: <MailOutlined />, color: '#5b6b7f' },
 }
 
 export function ChannelIcon({ channel }: { channel: Channel }) {

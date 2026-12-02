@@ -17,7 +17,7 @@ public class UsedeskRuleMappingTests
     private static readonly UsedeskRuleLookups Lookups = new(
         new Dictionary<int, Guid> { [44] = Agent },
         new Dictionary<int, Guid> { [28] = Group },
-        new Dictionary<int, string> { [7] = $"widget:{Widget}" },
+        new Dictionary<int, string> { [7] = $"widget:{Widget}", [9] = "email:mail9" },
         new HashSet<int> { 9 },
         new Dictionary<int, UsedeskFieldLink>
         {
@@ -176,8 +176,10 @@ public class UsedeskRuleMappingTests
             ]), Lookups);
         Assert.Contains("agent #45 is not imported yet", m.Missing[0]);
         Assert.Contains("group #99 is not imported yet", m.Missing[1]);
-        Assert.Contains("email channels", m.Missing[2]);
-        Assert.Equal([new RuleCondition("group", "neq", Group.ToString()), new RuleCondition("assignee", "eq", "none")], m.Input.Definition.WhatAll);
+        Assert.Equal(2, m.Missing.Count);
+        // Перенесённый почтовый канал — обычное условие (заработает, когда Relayo начнёт принимать письма).
+        Assert.Equal([new RuleCondition("channel", "eq", "email:mail9"), new RuleCondition("group", "neq", Group.ToString()),
+            new RuleCondition("assignee", "eq", "none")], m.Input.Definition.WhatAll);
     }
 
     [Fact]

@@ -83,6 +83,8 @@ public sealed class RelayoDbContext(DbContextOptions<RelayoDbContext> options) :
 
     public DbSet<ClientCompany> ClientCompanies => Set<ClientCompany>();
 
+    public DbSet<EmailMessage> EmailMessages => Set<EmailMessage>();
+
     protected override void OnModelCreating(ModelBuilder modelBuilder) =>
         modelBuilder.ApplyConfigurationsFromAssembly(typeof(RelayoDbContext).Assembly);
 }

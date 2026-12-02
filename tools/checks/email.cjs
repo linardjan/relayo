@@ -132,6 +132,17 @@ const db = (sql) => execFileSync('node', [path.join(__dirname, 'db.cjs'), sql], 
     check('check button', recheck.status === 200 && recheck.body.lastCheckOk === true, recheck.body?.lastCheckMessage)
 
     check('channel in the list', (await call('GET', '/email-channels')).body.some((x) => x.id === id))
+
+    // Условие правила на почтовый канал: сохраняется (заработает, когда появятся тикеты из почты), чужой id — нет
+    const ruleBody = (channel) => JSON.stringify({ name: `Email rule ${Date.now()}`, description: null, isEnabled: true, isManual: false, useWordForms: false,
+      ignoreHtml: true, stopProcessing: false, definition: { whenAll: [{ type: 'client_message' }], whenAny: [],
+        whatAll: [{ field: 'channel', operator: 'neq', value: channel }], whatAny: [], actions: [{ type: 'add_note', value: 'x' }] } })
+    const emailRule = await fetch(`${ADMIN}/api/automation/rules`, { method: 'POST', headers: auth, body: ruleBody(`email:${id}`) })
+    const emailRuleBody = await emailRule.json().catch(() => null)
+    check('rule condition on the email channel saved', emailRule.status === 200, `${emailRule.status} ${emailRuleBody?.title ?? ''}`)
+    if (emailRuleBody?.id) await fetch(`${ADMIN}/api/automation/rules/${emailRuleBody.id}`, { method: 'DELETE', headers: auth })
+    check('…unknown email channel rejected', (await fetch(`${ADMIN}/api/automation/rules`, { method: 'POST', headers: auth,
+      body: ruleBody('email:00000000-0000-0000-0000-000000000001') })).status === 400)
   } finally {
     if (id) {
       const del = await call('DELETE', `/email-channels/${id}`)

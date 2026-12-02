@@ -2,7 +2,7 @@ import { api, type User } from './client'
 
 export type TicketStatus = 'New' | 'Opened' | 'InProgress' | 'WaitingClient' | 'Closed'
 export type MessageAuthor = 'Client' | 'Operator' | 'System'
-export type Channel = 'Widget' | 'Telegram' | 'WhatsApp'
+export type Channel = 'Widget' | 'Telegram' | 'WhatsApp' | 'Email'
 export type TicketSource = 'Relayo' | 'Usedesk'
 export type TicketPriority = 'Low' | 'Medium' | 'Urgent' | 'Extreme'
 export const PRIORITIES: TicketPriority[] = ['Low', 'Medium', 'Urgent', 'Extreme']

@@ -379,6 +379,9 @@ public sealed class TicketService(RelayoDbContext db, WidgetConversationService 
 
         var route = await ReplyRouteAsync(chat.Id, ct);
         var channel = route.Channel;
+        // Ответ письмом — следующий шаг: пока ответ в почтовый тикет никуда бы не ушёл.
+        if (channel == Channel.Email)
+            throw new DomainException(ErrorCodes.InvalidInput, "Replies by email are not available yet: answer the client from the mailbox for now");
         var files = await attachments.StoreAsync(uploads, ct);
         var telegram = route.Telegram is { } r ? new TelegramDelivery(r.BotId, r.ChatId, user.Alias!, text, files) : null;
         var whatsApp = route.WhatsApp is { } w ? new WhatsAppDelivery(w.ChannelId, w.ChatJid, user.Alias!, text, files) : null;
@@ -467,6 +470,8 @@ public sealed class TicketService(RelayoDbContext db, WidgetConversationService 
                 && await db.TelegramBots.AnyAsync(b => b.Id == botId && b.IsEnabled, ct))
                 return new ReplyRoute(Channel.Telegram, Telegram: (botId, telegramChatId));
         }
+        if (lastFromClient is { Channel: Channel.Email })
+            return new ReplyRoute(Channel.Email);
         if (lastFromClient is { Channel: Channel.WhatsApp, VisitorIdentityId: { } waIdentityId })
         {
             var identity = await db.ClientIdentities.AsNoTracking().SingleOrDefaultAsync(i => i.Id == waIdentityId, ct);

@@ -70,7 +70,8 @@ public enum EmailQuoting
 /// <summary>
 /// Почтовый канал: ящик, письма из которого становятся тикетами (IMAP), и сервер, через который уходят ответы (SMTP).
 /// Клиенты, которые пишут на этот ящик, относятся к сайту <see cref="SiteId"/>.
-/// Пока Relayo хранит настройки и проверяет подключение; приём и отправка писем — следующий шаг.
+/// Приём: Relayo читает «Входящие» включённого канала и ничего в ящике не меняет (не ставит «прочитано», не переносит) —
+/// помнит, до какого письма (UID) дочитал. Забирает только письма, пришедшие после включения канала.
 /// </summary>
 public sealed class EmailChannel
 {
@@ -114,6 +115,17 @@ public sealed class EmailChannel
 
     public string? LastCheckMessage { get; private set; }
 
+    /// <summary>UIDVALIDITY «Входящих»: сменился — номера писем другие, читать заново с текущего конца ящика.</summary>
+    public long? ImapUidValidity { get; private set; }
+
+    /// <summary>UID последнего прочитанного письма; null — ящик ещё не читали.</summary>
+    public long? ImapLastUid { get; private set; }
+
+    public DateTimeOffset? LastPollAt { get; private set; }
+
+    /// <summary>Почему не удалось прочитать ящик в последний раз; null — прочитан.</summary>
+    public string? LastPollError { get; private set; }
+
     public DateTimeOffset CreatedAt { get; private set; }
 
     /// <summary>id канала Usedesk (company_email_channels.id), из которого перенесён канал: повторный импорт его не дублирует,
@@ -132,6 +144,8 @@ public sealed class EmailChannel
 
         Name = name;
         SiteId = siteId;
+        if (IsEnabled && !enabled)
+            ResetReading();
         IsEnabled = enabled;
         ForwardCreatesTicket = forwardCreatesTicket;
         Quoting = quoting;
@@ -144,11 +158,47 @@ public sealed class EmailChannel
         ArgumentNullException.ThrowIfNull(smtp);
         if (imap == Imap && smtp == Smtp)
             return;
+        if (Imap is not null && (imap.Host != Imap.Host || imap.Port != Imap.Port || imap.Login != Imap.Login))
+            ResetReading();
         Imap = imap;
         Smtp = smtp;
         LastCheckAt = null;
         LastCheckOk = null;
         LastCheckMessage = null;
+    }
+
+    /// <summary>
+    /// С какого места читать: первый раз (или UIDVALIDITY сменился) — с конца ящика, старые письма не забираются.
+    /// Возвращает UID, после которого брать письма.
+    /// </summary>
+    public long StartReading(long uidValidity, long uidNext)
+    {
+        if (ImapUidValidity != uidValidity || ImapLastUid is null)
+        {
+            ImapUidValidity = uidValidity;
+            ImapLastUid = Math.Max(0, uidNext - 1);
+        }
+        return ImapLastUid.Value;
+    }
+
+    /// <summary>Письмо с этим UID обработано (сохранено или пропущено).</summary>
+    public void Advance(long uid)
+    {
+        if (ImapLastUid is null || uid > ImapLastUid)
+            ImapLastUid = uid;
+    }
+
+    /// <summary>Канал выключили: при включении читать снова с конца ящика, без писем за время простоя.</summary>
+    public void ResetReading()
+    {
+        ImapUidValidity = null;
+        ImapLastUid = null;
+    }
+
+    public void RecordPoll(string? error, DateTimeOffset now)
+    {
+        LastPollAt = now;
+        LastPollError = error is { Length: > CheckMessageMaxLength } ? error[..CheckMessageMaxLength] : error;
     }
 
     public void RecordCheck(bool ok, string message, DateTimeOffset now)

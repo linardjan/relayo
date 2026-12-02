@@ -113,7 +113,8 @@
     "channel": {
       "Widget": "Website widget",
       "Telegram": "Telegram",
-      "WhatsApp": "WhatsApp"
+      "WhatsApp": "WhatsApp",
+      "Email": "Email"
     },
     "panel": {
       "client": "Client",
@@ -158,7 +159,8 @@
     "channel": {
       "Widget": "widget",
       "Telegram": "Telegram",
-      "WhatsApp": "WhatsApp"
+      "WhatsApp": "WhatsApp",
+      "Email": "email"
     },
     "system": "System",
     "assignToMe": "Assign to me",
@@ -268,7 +270,8 @@
     "identity": {
       "Visitor": "Website browser",
       "Telegram": "Telegram",
-      "WhatsApp": "WhatsApp"
+      "WhatsApp": "WhatsApp",
+      "Email": "Email"
     },
     "ticketsAndChats": "Tickets and chats",
     "noTickets": "No tickets yet",
@@ -580,8 +583,12 @@
     "quotingDoNotSend": "Do not send to the client",
     "siteHelp": "People who write to this mailbox become clients of this site.",
     "connections": "Connection settings",
-    "onlyNewEmails": "Important: once the mailbox is connected, only new emails, starting from today, arrive in Relayo.",
-    "receivingSoon": "Receiving and sending emails is coming soon. For now Relayo saves the settings and checks that it can sign in to both servers. Passwords are stored encrypted.",
+    "onlyNewEmails": "Important: only new emails arrive in Relayo — those received after the channel is enabled. Earlier emails stay in the mailbox.",
+    "repliesSoon": "Emails from the mailbox become requests: a new email — a new request, a reply to our email — the same request. Relayo reads the inbox without changing it (emails are not marked as read or moved). Replying by email is coming soon. Passwords are stored encrypted.",
+    "receiving": "Receiving",
+    "receivingOk": "The mailbox was read",
+    "receivingNotYet": "Not read yet: Relayo reads the mailbox every half a minute",
+    "receivingDisabled": "The channel is disabled: emails are not received",
     "incoming": "Incoming connection",
     "outgoing": "Outgoing connection",
     "connectionType": "Connection type",

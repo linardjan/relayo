@@ -181,7 +181,7 @@ export function RequestsPage() {
               placeholder={t('requests.filters.channel')}
               value={filter.channel}
               onChange={(v) => set({ channel: v, view: undefined })}
-              options={(['Widget', 'Telegram', 'WhatsApp'] as Channel[]).map((c) => ({ value: c, label: t(`inbox.channel.${c}`) }))}
+              options={(['Widget', 'Telegram', 'WhatsApp', 'Email'] as Channel[]).map((c) => ({ value: c, label: t(`inbox.channel.${c}`) }))}
               popupMatchSelectWidth={false}
             />
             <Select

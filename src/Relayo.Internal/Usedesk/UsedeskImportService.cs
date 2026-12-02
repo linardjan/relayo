@@ -520,6 +520,8 @@ public sealed class UsedeskImportService(
                     FieldTags = UsedeskFieldMapping.FieldTags(data.Fields ?? [], lookups.Fields ?? new Dictionary<int, UsedeskFieldLink>()),
                     UsedeskChannels = ChannelRefs(data.Channels),
                 };
+                // Сводка: уникальные причины у правил, активных в Usedesk (включённых и не удалённых), — что ещё не переносится.
+                var problems = new Dictionary<string, List<UsedeskTrigger>>();
                 // В порядке применения Usedesk: каждое следующее встаёт в конец списка правил Relayo.
                 foreach (var t in data.Rules.Where(t => ids.Contains(t.Id)))
                     await Run(t.Id, t.Name, async () =>
@@ -527,11 +529,25 @@ public sealed class UsedeskImportService(
                         // Теги правила: нет в Relayo — создаются (в Usedesk их тоже заводят прямо в правиле).
                         var ruleTags = await tags.EnsureAsync(UsedeskRuleMapping.TagNames(t, lookups), ct);
                         var mapping = UsedeskRuleMapping.Rule(t, lookups with { Tags = ruleTags });
-                        await rules.ImportAsync(mapping.Input, t.Id, userId, ct);
+                        // До сохранения: перенесённые раньше («Already imported») тоже попадают в сводку.
+                        var active = t.Enabled && !t.Deleted;
                         if (!mapping.Complete)
-                            logger.LogWarning("Usedesk import Rules #{UsedeskId} “{Name}” imported disabled, not imported: {Missing}",
+                        {
+                            if (active)
+                                foreach (var problem in mapping.Missing.Distinct())
+                                    (problems.TryGetValue(problem, out var list) ? list : problems[problem] = []).Add(t);
+                            // Выключенные и удалённые в Usedesk — Information: при фильтре Warning их не видно.
+                            logger.Log(active ? LogLevel.Warning : LogLevel.Information,
+                                "Usedesk import Rules #{UsedeskId} “{Name}” imported disabled, not imported: {Missing}",
                                 t.Id, t.Name, string.Join("; ", mapping.Missing));
+                        }
+                        await rules.ImportAsync(mapping.Input, t.Id, userId, ct);
                     });
+                foreach (var (problem, list) in problems.OrderByDescending(p => p.Value.Count).ThenBy(p => p.Key, StringComparer.Ordinal))
+                    logger.LogWarning("Usedesk import Rules summary: {Problem} — {RuleCount} active rule(s): {Rules}",
+                        problem, list.Count, string.Join(", ", list.Select(r => $"#{r.Id} “{r.Name}”")));
+                logger.LogInformation("Usedesk import Rules summary: {ProblemCount} unique problem(s) in {RuleCount} active rule(s)",
+                    problems.Count, problems.Values.SelectMany(l => l).Select(r => r.Id).Distinct().Count());
                 break;
             }
             case UsedeskImportKind.Fields:
@@ -757,7 +773,7 @@ public sealed class UsedeskImportService(
         Dictionary<int, UsedeskFieldLink> fields)
     {
         var channels = new Dictionary<int, string>();
-        foreach (var (prefix, map) in new[] { ("widget", widgets), ("telegram", bots), ("whatsapp", numbers) })
+        foreach (var (prefix, map) in new[] { ("widget", widgets), ("telegram", bots), ("whatsapp", numbers), ("email", emails) })
             foreach (var (usedeskId, id) in map)
                 channels.TryAdd(usedeskId, $"{prefix}:{id}");
         return new UsedeskRuleLookups(users, groups, channels, emails.Keys.ToHashSet(), fields);
