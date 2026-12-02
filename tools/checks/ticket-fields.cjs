@@ -92,8 +92,29 @@ const db = (sql) => execFileSync('node', [path.join(__dirname, 'db.cjs'), sql], 
       whatAll: [{ field: 'ticket_field', operator: 'eq', value: 'true', fieldId: checked.id }, { field: 'ticket_field', operator: 'contains', value: '15/', fieldId: contract.id }],
       actions: [{ type: 'send_message', value: 'Checked reply' }],
     })
-    created.rules.push(r1.body?.id, r2.body?.id)
-    check('field rules created', r1.status === 200 && r2.status === 200, JSON.stringify([r1.body?.title, r2.body?.title]))
+    // «Было → стало» у события поля (как в Usedesk): тема сменилась с Payment на Language; ушла с Payment; флажок
+    // отметило правило (цепочка) — «было не отмечено → стало отмечено».
+    const r3 = await rule('Payment to language', {
+      whenAll: [{ type: 'ticket_field_changed', fieldId: topic.id, from: opt(topic, 'Payment'), to: opt(topic, 'Language') }],
+      actions: [{ type: 'add_note', value: 'Payment → Language' }],
+    })
+    const r4 = await rule('Left payment', {
+      whenAny: [{ type: 'ticket_field_changed', fieldId: topic.id, from: opt(topic, 'Payment') }],
+      actions: [{ type: 'add_note', value: 'Left Payment' }],
+    })
+    const r5 = await rule('Checked by rule', {
+      whenAll: [{ type: 'ticket_field_changed', fieldId: checked.id, from: 'false', to: 'true' }],
+      actions: [{ type: 'add_note', value: 'Checked by rule' }],
+    })
+    created.rules.push(r1.body?.id, r2.body?.id, r3.body?.id, r4.body?.id, r5.body?.id)
+    check('field rules created', [r1, r2, r3, r4, r5].every((r) => r.status === 200), JSON.stringify([r1, r2, r3, r4, r5].map((r) => r.body?.title ?? r.status)))
+    check('field event keeps was and now', JSON.stringify(r3.body?.definition?.whenAll?.[0]) === JSON.stringify({
+      type: 'ticket_field_changed', minutes: null, fieldId: topic.id, from: opt(topic, 'Payment'), to: opt(topic, 'Language') }), JSON.stringify(r3.body?.definition?.whenAll))
+    const badFrom = await rule('Bad was', { whenAll: [{ type: 'ticket_field_changed', fieldId: topic.id, from: opt(subtopic, 'Refund') }], actions: [{ type: 'add_note', value: 'x' }] })
+    check('field event: an option of another field rejected', badFrom.status === 400 && /not valid for the field/.test(badFrom.body?.title ?? ''), badFrom.body?.title)
+    const anyField = await rule('Any field was', { whenAll: [{ type: 'ticket_field_changed', from: 'none' }], actions: [{ type: 'add_note', value: 'x' }] })
+    created.rules.push(anyField.body?.id)
+    check('field event without a field: was and now dropped', anyField.status === 200 && anyField.body.definition.whenAll[0].from === null, JSON.stringify(anyField.body?.definition?.whenAll))
 
     // Карточка тикета
     const v = await visitor()
@@ -123,6 +144,9 @@ const db = (sql) => execFileSync('node', [path.join(__dirname, 'db.cjs'), sql], 
     const details = (await call('GET', `/api/tickets/${ticket.id}`)).body
     check('field event: rule added the note', details.chats.flatMap((ch) => ch.messages).some((m) => m.text === 'Payment topic' && m.visibility === 'Internal'))
     check('field action: rule checked the rules-only field', db(`SELECT text FROM ticket_field_values WHERE ticket_id = '${ticket.id}' AND field_id = '${checked.id}'`) === 'true')
+    const notes = async () => (await call('GET', `/api/tickets/${ticket.id}`)).body.chats.flatMap((ch) => ch.messages).filter((m) => m.visibility === 'Internal').map((m) => m.text)
+    check('field event was → now: rule change in a chain (unchecked → checked)', (await notes()).includes('Checked by rule'))
+    check('field event “was Payment” did not fire on setting Payment', !(await notes()).includes('Left Payment') && !(await notes()).includes('Payment → Language'))
     const unchanged = await call('PUT', `/api/tickets/${ticket.id}/fields/${contract.id}`, { value: '15/2' })
     check('same value: nothing changes', unchanged.status === 200 && unchanged.body.find((f) => f.id === contract.id)?.value === '15/2')
 
@@ -132,6 +156,9 @@ const db = (sql) => execFileSync('node', [path.join(__dirname, 'db.cjs'), sql], 
 
     // Вариант, выбранный у тикета, при удалении из списка остаётся помеченным удалённым
     await call('PUT', `/api/tickets/${ticket.id}/fields/${topic.id}`, { value: opt(topic, 'Language') })
+    await sleep(2500)
+    const switched = await notes()
+    check('field event was → now: agent changed Payment to Language', switched.includes('Payment → Language') && switched.includes('Left Payment'), switched.join(' | '))
     const fresh = (await call('GET', `/api/settings/ticket-fields/${topic.id}`)).body
     const trimmed = await call('PUT', `/api/settings/ticket-fields/${topic.id}`, { ...fresh, options: fresh.options.filter((o) => o.name !== 'Language') })
     check('used option removed from the list', trimmed.status === 200 && trimmed.body.options.map((o) => o.name).join() === 'Payment,Bot only', JSON.stringify(trimmed.body?.options ?? trimmed.body))

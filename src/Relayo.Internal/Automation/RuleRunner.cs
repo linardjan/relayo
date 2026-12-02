@@ -10,7 +10,7 @@ namespace Relayo.Internal.Automation;
 
 /// <summary>Событие для правил. Идёт через durable-очередь «rules»: не теряется при перезапуске.</summary>
 public sealed record RuleEventOccurred(Guid TicketId, string Kind, Guid? MessageId = null, bool TicketCreated = false,
-    Guid? FieldId = null);
+    Guid? FieldId = null, Relayo.Core.Fields.FieldChange? Field = null);
 
 /// <summary>
 /// Сработал таймер правила (отложенное сообщение Wolverine, хранится в БД): «не ответил N минут» — от MessageId,
@@ -69,8 +69,8 @@ public sealed class AutomationEvents(IMessageBus bus)
         bus.PublishAsync(new RuleEventOccurred(ticketId, RuleCatalog.TagsChanged));
 
     /// <summary>Сотрудник поменял доп. поле. Изменения от правил движок разбирает сам, внутри запуска (цепочка).</summary>
-    public ValueTask FieldChangedAsync(Guid ticketId, Guid fieldId) =>
-        bus.PublishAsync(new RuleEventOccurred(ticketId, RuleCatalog.FieldChanged, FieldId: fieldId));
+    public ValueTask FieldChangedAsync(Guid ticketId, Guid fieldId, Relayo.Core.Fields.FieldChange change) =>
+        bus.PublishAsync(new RuleEventOccurred(ticketId, RuleCatalog.FieldChanged, FieldId: fieldId, Field: change));
 }
 
 /// <summary>
@@ -83,7 +83,7 @@ public sealed class RuleRunner(IServiceScopeFactory scopes)
     {
         await using var scope = scopes.CreateAsyncScope();
         var result = await scope.ServiceProvider.GetRequiredService<RuleEngine>()
-            .RunAsync(new RuleEventInput(evt.TicketId, evt.Kind, evt.MessageId, evt.TicketCreated, evt.FieldId), ct);
+            .RunAsync(new RuleEventInput(evt.TicketId, evt.Kind, evt.MessageId, evt.TicketCreated, evt.FieldId, evt.Field), ct);
         await DeliverAsync(scope.ServiceProvider, result, ct);
         return result;
     }

@@ -531,7 +531,11 @@ public sealed class UsedeskImportService(
                     });
                 // Родитель и условия показа ссылаются на другие поля: задаются, когда перенесены все выбранные.
                 var lookups = await RuleLookupsAsync(ct);
-                lookups = lookups with { FieldTags = UsedeskFieldMapping.FieldTags(data.Fields, lookups.Fields ?? new Dictionary<int, UsedeskFieldLink>()) };
+                lookups = lookups with
+                {
+                    FieldTags = UsedeskFieldMapping.FieldTags(data.Fields, lookups.Fields ?? new Dictionary<int, UsedeskFieldLink>()),
+                    UsedeskChannels = ChannelRefs(data.Channels),
+                };
                 // Теги условий показа («поле видно, если у тикета тег X») создаются, как у правил.
                 lookups = lookups with { Tags = await tags.EnsureAsync(created.SelectMany(c => UsedeskFieldMapping.TagNames(c.Field, lookups)), ct) };
                 foreach (var (f, id) in created)

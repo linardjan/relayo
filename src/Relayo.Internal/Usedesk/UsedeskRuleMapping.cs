@@ -81,13 +81,23 @@ public static partial class UsedeskRuleMapping
         var missing = new List<string>();
         var notes = new List<string>();
 
-        // События. Условие, которое следует из события («статус стал X»), добавляется к «всем условиям» — только когда
-        // событие у правила одно: иначе оно сузило бы и остальные события.
+        // События. Условие, которое следует из события («статус стал X»), добавляется к «всем условиям», когда событие
+        // у правила одно; несколько «стал X» одного вида через «или» — одно событие и «одно из условий» (OneOf).
         var whenAll = new List<RuleTrigger>();
         var whenAny = new List<RuleTrigger>();
         var derived = new List<RuleCondition>();
+        var derivedAny = new List<RuleCondition>();
+        var events = new List<(RuleTrigger Trigger, RuleCondition? Condition, UsedeskTriggerTarget Target)>();
+        var droppedEvents = 0;
         foreach (var target in t.Targets)
         {
+            // «Статус стал Spam / Deleted…» — таких статусов в Relayo нет: среди событий «или» это событие не наступит.
+            if (t.Targets.Count > 1 && IsOr(target.Boolean) && StatusRelayoLacks(target) is { } lacking)
+            {
+                notes.Add($"Event “{Describe(target)}” dropped: Relayo has no status {lacking}, tickets never get it");
+                droppedEvents++;
+                continue;
+            }
             var (trigger, condition, problem) = Event(target, lookups, notes);
             if (problem is not null)
             {
@@ -95,38 +105,60 @@ public static partial class UsedeskRuleMapping
                 continue;
             }
             (IsOr(target.Boolean) ? whenAny : whenAll).Add(trigger!);
-            if (condition is null)
-                continue;
-            if (t.Targets.Count == 1)
-                derived.Add(condition);
+            events.Add((trigger!, condition, target));
+        }
+        if (droppedEvents > 0 && events.Count == 0 && missing.Count == 0)
+            missing.Add("All its events are statuses Relayo does not have: the rule cannot fire");
+        if (events.Any(e => e.Condition is not null))
+        {
+            if (events.Count == 1)
+                derived.Add(events[0].Condition!);
+            else if (OneOf(events, t) is { } combined)
+            {
+                whenAll.Clear();
+                whenAny = [combined.Trigger];
+                derivedAny.AddRange(combined.Conditions);
+                notes.Add("Several “changes to” events: imported as one event and “one of the conditions”");
+            }
             else
-                missing.Add($"Event “{Describe(target)}”: the value it changes to can be checked only when it is the only event");
+                foreach (var e in events.Where(e => e.Condition is not null))
+                {
+                    // «Поле стало X» — значением в самом событии; прочие «стало X» (статус, приоритет…) — только условием.
+                    if (e.Trigger.Type == RuleCatalog.FieldChanged && e.Condition is { Field: "ticket_field", Operator: "eq" } c
+                        && c.FieldId == e.Trigger.FieldId)
+                    {
+                        var list = IsOr(e.Target.Boolean) ? whenAny : whenAll;
+                        list[list.FindIndex(x => ReferenceEquals(x, e.Trigger))] = e.Trigger with { To = c.Value };
+                    }
+                    else
+                        missing.Add($"Event “{Describe(e.Target)}”: the value it changes to can be checked only when it is the only event");
+                }
         }
 
         var whatAll = new List<RuleCondition>(derived);
-        var whatAny = new List<RuleCondition>();
+        var whatAny = new List<RuleCondition>(derivedAny);
         var anyAlwaysMet = false;
         var anyNeverMet = false;
         foreach (var c in t.Conditions)
         {
-            // Канал удалён в Usedesk (и не перенесён): новых тикетов из него не будет. «Канал = удалённый» никогда
-            // не выполняется, «канал ≠ удалённый» — всегда.
-            if (DeletedChannel(c, lookups) is { } deleted)
+            // Канал, из которого в Relayo тикетов не будет (удалён в Usedesk или такого вида каналов в Relayo нет).
+            // «Канал = такой» никогда не выполняется, «канал ≠ такой» — всегда.
+            if (NoTicketsChannel(c, lookups) is { } gone)
             {
-                var what = $"channel #{deleted.Id}{(deleted.Name is { } dn ? $" “{dn}”" : "")}";
+                var what = $"channel #{gone.Id}{(gone.Name is { } dn ? $" “{dn}”" : "")}";
                 if (c.Condition?.Trim() is "not_equals")
                 {
-                    notes.Add($"Condition “channel is not {what}” dropped: the channel is deleted in Usedesk, the condition is always met");
+                    notes.Add($"Condition “channel is not {what}” dropped: {gone.Why}, the condition is always met");
                     if (IsOr(c.Boolean))
                         anyAlwaysMet = true;
                 }
                 else if (IsOr(c.Boolean))
                 {
-                    notes.Add($"Condition “channel is {what}” dropped: the channel is deleted in Usedesk, new tickets do not come from it");
+                    notes.Add($"Condition “channel is {what}” dropped: {gone.Why}, Relayo gets no tickets from it");
                     anyNeverMet = true;
                 }
                 else
-                    missing.Add($"Condition “channel equals {deleted.Id}”: {what} is deleted in Usedesk, the rule cannot fire on new tickets");
+                    missing.Add($"Condition “channel equals {gone.Id}”: {what} — {gone.Why}, the rule cannot fire on new tickets");
                 continue;
             }
             var (condition, problem) = Condition(c, lookups, notes);
@@ -141,7 +173,7 @@ public static partial class UsedeskRuleMapping
         if (anyAlwaysMet)
             whatAny.Clear();
         else if (anyNeverMet && whatAny.Count == 0)
-            missing.Add("“One of the conditions”: all its channels are deleted in Usedesk, the rule cannot fire on new tickets");
+            missing.Add("“One of the conditions”: Relayo gets no tickets from any of its channels, the rule cannot fire on new tickets");
 
         var actions = new List<RuleAction>();
         foreach (var a in t.Actions.OrderBy(a => a.Id))
@@ -191,6 +223,36 @@ public static partial class UsedeskRuleMapping
             new RuleDefinition(whenAll, whenAny, whatAll, whatAny, actions));
         return new RuleMapping(input, missing, notes.Distinct().ToList());
     }
+
+    /// <summary>
+    /// Несколько событий одного вида через «или» («статус стал Pending» или «стал In progress», «поле 41 стало 355» или
+    /// «стало 667») — одно событие и «одно из условий». Только если все события такие (иначе условия сузили бы другие
+    /// события) и своих «одного из условий» у правила нет. Закрытие — status_changed со статусом Closed: при закрытии
+    /// правила получают и его. Событие без значения («статус изменился») — без условий.
+    /// </summary>
+    private static (RuleTrigger Trigger, List<RuleCondition> Conditions)? OneOf(
+        IReadOnlyList<(RuleTrigger Trigger, RuleCondition? Condition, UsedeskTriggerTarget Target)> events, UsedeskTrigger t)
+    {
+        if (events.Any(e => !IsOr(e.Target.Boolean) || e.Trigger.From is not null || e.Trigger.To is not null)
+            || t.Conditions.Any(c => IsOr(c.Boolean)))
+            return null;
+        var normalized = events.Select(e => e.Trigger.Type == "ticket_closed"
+            ? (Trigger: new RuleTrigger("status_changed"), Condition: (RuleCondition?)new RuleCondition("status", "eq", nameof(TicketStatus.Closed)))
+            : (e.Trigger, e.Condition)).ToList();
+        var first = normalized[0].Trigger;
+        if (normalized.Any(e => e.Trigger.Type != first.Type || e.Trigger.FieldId != first.FieldId || e.Trigger.Minutes != first.Minutes))
+            return null;
+        if (normalized.Any(e => e.Condition is null))
+            return (first, []);
+        return (first, normalized.Select(e => e.Condition!).Distinct().ToList());
+    }
+
+    /// <summary>«Статус стал X», где X — статус Usedesk, которого в Relayo нет (Spam, Deleted, Delivery).</summary>
+    private static string? StatusRelayoLacks(UsedeskTriggerTarget e) =>
+        e.Target.Trim() == "ticket_changed" && e.Condition?.Trim() == "status_id" && IsAny(e.Value)
+        && TryInt(e.NewValue, out var id) && id is 4 or 7 or 9
+            ? StatusNames[id]
+            : null;
 
     /// <summary>Описание Usedesk и перечень неперенесённого — чтобы разобрать правило по описанию в Relayo.</summary>
     private static string? Description(string? original, IReadOnlyList<string> missing)
@@ -257,10 +319,22 @@ public static partial class UsedeskRuleMapping
                 var trigger = new RuleTrigger(RuleCatalog.FieldChanged, FieldId: field.Id);
                 if (!IsAny(e.Value))
                 {
-                    // У флажка два состояния: «было снято → стало отмечено» — то же, что «изменилось и отмечено».
-                    // У списка и текста прежнее значение Relayo не проверяет.
+                    // «Было X» (и, если задано, «стало Y») — в самом событии: правило получает значения до и после.
                     if (field.Type != TicketFieldType.Checkbox)
-                        return (null, null, Unsupported("Relayo cannot check the previous value of a field"));
+                    {
+                        var (from, fromProblem) = FieldValue(field, e.Value);
+                        if (from is null)
+                            return (null, null, Unsupported(fromProblem!));
+                        string? to = null;
+                        if (!IsAny(e.NewValue))
+                        {
+                            (to, var toProblem) = FieldValue(field, e.NewValue);
+                            if (to is null)
+                                return (null, null, Unsupported(toProblem!));
+                        }
+                        return (trigger with { From = from, To = to }, null, null);
+                    }
+                    // У флажка два состояния: «было снято → стало отмечено» — то же, что «изменилось и отмечено».
                     var (before, beforeProblem) = FieldValue(field, e.Value);
                     if (before is null)
                         return (null, null, Unsupported(beforeProblem!));
@@ -323,6 +397,13 @@ public static partial class UsedeskRuleMapping
             // Тикет переоткрыт напоминанием.
             case "reminder_run" when condition.Length == 0 && IsAny(e.Value):
                 return (new RuleTrigger(RuleCatalog.ReminderFired), null, null);
+            // «Напоминание сработало» с «до напоминания меньше N»: в момент срабатывания времени до него не осталось —
+            // условие выполнено всегда. «Больше N» — не выполняется никогда.
+            case "reminder_run" when condition is "reminder_calendar_less" or "reminder_working_time_less":
+                notes.Add("Event “reminder fired” with “less than N before the reminder”: always met when the reminder fires");
+                return (new RuleTrigger(RuleCatalog.ReminderFired), null, null);
+            case "reminder_run" when condition is "reminder_calendar_more" or "reminder_working_time_more":
+                return (null, null, Unsupported("“more than N before the reminder” is never met when the reminder fires"));
 
             // По времени: «прошло больше N» с последнего сообщения клиента или сотрудника — наши таймеры.
             case "last_client_commented_at" or "last_user_commented_at" when condition is "datetime_more_than" or "datetime_passed":
@@ -451,9 +532,11 @@ public static partial class UsedeskRuleMapping
                 if (lookups.EmailChannels.Contains(id))
                     return (null, Unsupported("rule conditions on email channels are not in Relayo yet"));
                 if (lookups.UsedeskChannels?.TryGetValue(id, out var channel) == true)
-                    return (null, Unsupported(channel.Platform.ToLowerInvariant() is "telegram" or "widget" or "usedesk_chat" or "chat" or "whatsapp" or "pact"
-                        ? $"channel #{id} “{channel.Name}” ({channel.Platform}) is not imported yet (import Channels first)"
-                        : $"channel #{id} “{channel.Name}” ({channel.Platform}) is not available in Relayo"));
+                    return (null, Unsupported(channel.Platform.Trim().ToLowerInvariant() == "email"
+                        ? $"channel #{id} “{channel.Name}” (email): rule conditions on email channels are not in Relayo yet"
+                        : IsRelayoPlatform(channel.Platform)
+                            ? $"channel #{id} “{channel.Name}” ({channel.Platform}) is not imported yet (import Channels first)"
+                            : $"channel #{id} “{channel.Name}” ({channel.Platform}) is not available in Relayo"));
                 return (null, Unsupported($"channel #{id} is not imported yet"));
             }
             // «Тег равен» — у тикета есть тег, «не равен» — нет.
@@ -591,18 +674,30 @@ public static partial class UsedeskRuleMapping
     }
 
     /// <summary>
-    /// Условие «канал = N», где канал удалён в Usedesk (или его строки нет вовсе) и в Relayo не перенесён.
-    /// Без сведений о каналах Usedesk (<see cref="UsedeskRuleLookups.UsedeskChannels"/>) — null.
+    /// Условие «канал = N» / «канал ≠ N», где из канала N в Relayo тикетов не будет: он удалён в Usedesk (или его
+    /// строки нет вовсе) и не перенесён, либо это канал вида, которого в Relayo нет (api, vk…). Почтовые каналы сюда
+    /// не относятся: тикеты из них появятся. Без сведений о каналах Usedesk (<see cref="UsedeskRuleLookups.UsedeskChannels"/>) — null.
     /// </summary>
-    private static (int Id, string? Name)? DeletedChannel(UsedeskTriggerCondition c, UsedeskRuleLookups lookups)
+    internal static (int Id, string? Name, string Why)? NoTicketsChannel(UsedeskTriggerCondition c, UsedeskRuleLookups lookups)
     {
         if (c.Target.Trim() != "channel" || lookups.UsedeskChannels is not { } all || c.Condition?.Trim() is not ("equals" or "not_equals")
-            || !TryInt(c.Value, out var id) || lookups.Channels.ContainsKey(id) || lookups.EmailChannels.Contains(id))
+            || !TryInt(c.Value, out var id) || lookups.Channels.ContainsKey(id))
             return null;
         if (!all.TryGetValue(id, out var channel))
-            return (id, null);
-        return channel.Deleted ? (id, channel.Name) : null;
+            return lookups.EmailChannels.Contains(id) ? (id, null, EmailNotYet) : (id, null, "the channel is deleted in Usedesk");
+        if (channel.Deleted)
+            return (id, channel.Name, "the channel is deleted in Usedesk");
+        if (lookups.EmailChannels.Contains(id) || channel.Platform.Trim().Equals("email", StringComparison.OrdinalIgnoreCase))
+            return (id, channel.Name, EmailNotYet);
+        return IsRelayoPlatform(channel.Platform) ? null : (id, channel.Name, $"Relayo has no {channel.Platform} channels");
     }
+
+    /// <summary>Почта: каналы переносятся, но письма Relayo пока не принимает — тикетов из почты нет.</summary>
+    private const string EmailNotYet = "Relayo does not receive email yet (check the rule when email is enabled)";
+
+    /// <summary>Виды каналов Usedesk, которые есть в Relayo (или переносятся): виджет, Telegram, WhatsApp, почта.</summary>
+    private static bool IsRelayoPlatform(string platform) =>
+        platform.Trim().ToLowerInvariant() is "telegram" or "widget" or "usedesk_chat" or "chat" or "whatsapp" or "pact" or "email";
 
     private static string ConditionProblem(string target) => target switch
     {

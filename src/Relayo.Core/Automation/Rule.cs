@@ -2,9 +2,11 @@ namespace Relayo.Core.Automation;
 
 /// <summary>
 /// Событие, на которое срабатывает правило (блок «When»). <paramref name="FieldId"/> — у «изменилось доп. поле»:
-/// какое поле; пусто — любое.
+/// какое поле; пусто — любое. <paramref name="From"/> и <paramref name="To"/> — у того же события с полем: значение
+/// до и после изменения, как у условий («none» — пусто, «true» / «false» у флажка, id варианта, текст); пусто — любое
+/// (как «было → стало» в Usedesk).
 /// </summary>
-public sealed record RuleTrigger(string Type, int? Minutes = null, Guid? FieldId = null);
+public sealed record RuleTrigger(string Type, int? Minutes = null, Guid? FieldId = null, string? From = null, string? To = null);
 
 /// <summary>Условие на тикет, клиента или сообщение (блок «What»). <paramref name="FieldId"/> — у условия на доп. поле.</summary>
 public sealed record RuleCondition(string Field, string Operator, string? Value, Guid? FieldId = null);

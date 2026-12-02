@@ -122,9 +122,17 @@ public static class UsedeskFieldMapping
         var anyAlwaysMet = false;
         foreach (var c in f.Conditions)
         {
-            var (condition, problem) = UsedeskRuleMapping.Condition(
-                new UsedeskTriggerCondition(c.Boolean, c.Target, null, c.Condition, c.Value), lookups, notes);
+            var usedesk = new UsedeskTriggerCondition(c.Boolean, c.Target, null, c.Condition, c.Value);
             var or = c.Boolean.Trim().Equals("or", StringComparison.OrdinalIgnoreCase);
+            // «Канал ≠ N», где из N в Relayo тикетов нет (удалён, вид, которого нет, почта): выполнено всегда — не нужно.
+            // «Канал = N» пропускается как неперенесённое: поле показывается чаще, это видно в пометках и логе.
+            if (UsedeskRuleMapping.NoTicketsChannel(usedesk, lookups) is not null && c.Condition?.Trim() == "not_equals")
+            {
+                if (or)
+                    anyAlwaysMet = true;
+                continue;
+            }
+            var (condition, problem) = UsedeskRuleMapping.Condition(usedesk, lookups, notes);
             if (condition is not null)
                 (or ? any : all).Add(condition);
             else if (problem is not null)

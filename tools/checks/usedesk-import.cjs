@@ -211,14 +211,14 @@ const db = (sql) => execFileSync('node', [path.join(__dirname, 'db.cjs'), sql], 
     const r301 = (await rulesApi('GET', `/${rule(301).importedId}`)).body
     check('rule 301: channel, any text, reply and status', r301.useWordForms && r301.description === 'Отвечает в чате сайта'
       && JSON.stringify(r301.definition) === JSON.stringify({
-        whenAll: [{ type: 'client_message', minutes: null, fieldId: null }], whenAny: [],
+        whenAll: [{ type: 'client_message', minutes: null, fieldId: null, from: null, to: null }], whenAny: [],
         whatAll: [{ field: 'channel', operator: 'eq', value: `widget:${widget.id}`, fieldId: null }],
         whatAny: [{ field: 'message_text', operator: 'contains', value: 'оплата', fieldId: null }, { field: 'message_text', operator: 'contains', value: 'платёж', fieldId: null }],
         actions: [{ type: 'send_message', value: 'Здравствуйте!\nПроверим оплату и ответим.', fieldId: null }, { type: 'set_status', value: 'InProgress', fieldId: null }],
       })
       && r301.revisions[0]?.summary === 'Imported from Usedesk (rule #301)', JSON.stringify({ d: r301.definition, rev: r301.revisions }))
     const r303 = (await rulesApi('GET', `/${rule(303).importedId}`)).body
-    check('rule 303: timer, group, assign and note', JSON.stringify(r303.definition.whenAll) === JSON.stringify([{ type: 'no_operator_reply', minutes: 15, fieldId: null }])
+    check('rule 303: timer, group, assign and note', JSON.stringify(r303.definition.whenAll) === JSON.stringify([{ type: 'no_operator_reply', minutes: 15, fieldId: null, from: null, to: null }])
       && r303.definition.whatAll[0]?.value === support && r303.definition.actions.map((a) => a.type).join() === 'assign,add_note'
       && r303.definition.actions[0].value === anna2.id, JSON.stringify(r303.definition))
     const r302 = (await rulesApi('GET', `/${rule(302).importedId}`)).body
@@ -229,7 +229,7 @@ const db = (sql) => execFileSync('node', [path.join(__dirname, 'db.cjs'), sql], 
       JSON.stringify({ d: r302.description, what: r302.definition.whatAll, do: r302.definition.actions }))
     const r307 = (await rulesApi('GET', `/${rule(307).importedId}`)).body
     check('rule 307: field event, condition and action', r307.isEnabled
-      && JSON.stringify(r307.definition.whenAll) === JSON.stringify([{ type: 'ticket_field_changed', minutes: null, fieldId: fields[55].id }])
+      && JSON.stringify(r307.definition.whenAll) === JSON.stringify([{ type: 'ticket_field_changed', minutes: null, fieldId: fields[55].id, from: null, to: null }])
       && JSON.stringify(r307.definition.whatAll) === JSON.stringify([{ field: 'ticket_field', operator: 'eq', value: option(55, 'Оплата'), fieldId: fields[55].id }])
       && JSON.stringify(r307.definition.actions[0]) === JSON.stringify({ type: 'set_ticket_field', value: 'true', fieldId: fields[58].id }), JSON.stringify(r307.definition))
     const r308 = (await rulesApi('GET', `/${rule(308).importedId}`)).body
@@ -261,11 +261,11 @@ const db = (sql) => execFileSync('node', [path.join(__dirname, 'db.cjs'), sql], 
       && JSON.stringify(r313.definition.actions) === JSON.stringify([{ type: 'set_sla_policy', value: sla(2), fieldId: null }]), JSON.stringify(r313.definition))
     const r314 = (await rulesApi('GET', `/${rule(314).importedId}`)).body
     check('rule 314: 10 minutes before an SLA deadline', r314.isEnabled
-      && JSON.stringify(r314.definition.whenAll) === JSON.stringify([{ type: 'sla_due_soon', minutes: 10, fieldId: null }])
+      && JSON.stringify(r314.definition.whenAll) === JSON.stringify([{ type: 'sla_due_soon', minutes: 10, fieldId: null, from: null, to: null }])
       && rule(314).notes.some((n) => /calendar minutes/.test(n)), JSON.stringify(r314.definition.whenAll))
     const r315 = (await rulesApi('GET', `/${rule(315).importedId}`)).body
     check('rule 315: an hour after the deadline, policy from JSON', r315.isEnabled
-      && JSON.stringify(r315.definition.whenAll) === JSON.stringify([{ type: 'sla_breached', minutes: 60, fieldId: null }])
+      && JSON.stringify(r315.definition.whenAll) === JSON.stringify([{ type: 'sla_breached', minutes: 60, fieldId: null, from: null, to: null }])
       && r315.definition.whatAll[0]?.value === sla(2) && r315.definition.actions[0]?.value === sla(1), JSON.stringify(r315.definition))
     const r316 = (await rulesApi('GET', `/${rule(316).importedId}`)).body
     check('rule 316: pair that never fires in Usedesk — disabled', !r316.isEnabled && /never fires in Usedesk/.test(r316.description ?? ''), r316.description)

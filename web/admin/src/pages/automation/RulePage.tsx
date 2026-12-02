@@ -242,7 +242,7 @@ function TriggerGroup({ title, items, onChange }: { title: string; items: RuleTr
             <Select
               value={item.type}
               onChange={(v) =>
-                update({ type: v, minutes: triggerTypes.find((x) => x.type === v)?.hasMinutes ? (item.minutes ?? 15) : null, fieldId: null })
+                update({ type: v, minutes: triggerTypes.find((x) => x.type === v)?.hasMinutes ? (item.minutes ?? 15) : null, fieldId: null, from: null, to: null })
               }
               options={triggerTypes.map((x) => ({ value: x.type, label: t(`rules.triggers.${x.type}`) }))}
             />
@@ -256,7 +256,7 @@ function TriggerGroup({ title, items, onChange }: { title: string; items: RuleTr
             ) : item.type === fieldChanged ? (
               <Select
                 value={item.fieldId ?? ''}
-                onChange={(v) => update({ fieldId: v || null })}
+                onChange={(v) => update({ fieldId: v || null, from: null, to: null })}
                 showSearch
                 optionFilterProp="label"
                 options={[{ value: '', label: t('rules.anyField') }, ...fields.map((f) => ({ value: f.id, label: f.name }))]}
@@ -264,7 +264,24 @@ function TriggerGroup({ title, items, onChange }: { title: string; items: RuleTr
             ) : (
               <span />
             )}
-            <span />
+            {item.type === fieldChanged && item.fieldId ? (
+              // «Было» и «стало» (как в Usedesk): пусто — любое значение.
+              <div className="rule-field-change">
+                {(['from', 'to'] as const).map((key) => (
+                  <FieldValueInput
+                    key={key}
+                    field={fields.find((f) => f.id === item.fieldId)}
+                    value={item[key] ?? null}
+                    onChange={(v) => update({ [key]: v || null })}
+                    noneLabel={t('rules.fieldEmpty')}
+                    prefix={t(`rules.field${key === 'from' ? 'From' : 'To'}`)}
+                    anyLabel={t('rules.anyValue')}
+                  />
+                ))}
+              </div>
+            ) : (
+              <span />
+            )}
           </Row>
         )
       })}
@@ -497,7 +514,7 @@ function HttpRequestEditor({ value, onChange }: { value: string | null; onChange
     <div className="rule-message http-request">
       <Space.Compact style={{ width: '100%' }}>
         <Select value={parsed.method} onChange={(method) => save({ method })} options={[{ value: 'GET' }, { value: 'POST' }].map((o) => ({ ...o, label: o.value }))} style={{ width: 100 }} />
-        <Input value={parsed.url} placeholder="https://…" maxLength={2000} onChange={(e) => save({ url: e.target.value })} />
+        <Input value={parsed.url} placeholder="https://…" maxLength={8000} onChange={(e) => save({ url: e.target.value })} />
       </Space.Compact>
       <div className="http-subhead">{t('rules.httpHeaders')}</div>
       {headers.map((h, i) => (
@@ -541,17 +558,26 @@ function FieldValueInput({
   onChange,
   noneLabel,
   forAction,
+  prefix,
+  anyLabel,
 }: {
   field: TicketField | undefined
   value: string | null
   onChange: (v: string | null) => void
   noneLabel: string
   forAction?: boolean
+  /** Подпись перед значением («Was», «Now»). */
+  prefix?: string
+  /** Значение можно не выбирать: пусто — любое (подсказка в пустом поле). */
+  anyLabel?: string
 }) {
   const { t } = useTranslation()
   if (!field) return <Select disabled placeholder={t('rules.chooseField')} />
   if (field.type === 'Text')
-    return <Input value={value ?? ''} maxLength={255} onChange={(e) => onChange(e.target.value)} placeholder={t('rules.valuePlaceholder')} />
+    return (
+      <Input value={value ?? ''} maxLength={255} onChange={(e) => onChange(e.target.value)} prefix={prefix}
+        placeholder={anyLabel ?? t('rules.valuePlaceholder')} allowClear={!!anyLabel} />
+    )
   const options =
     field.type === 'Checkbox'
       ? [
@@ -562,7 +588,10 @@ function FieldValueInput({
           { value: 'none', label: noneLabel },
           ...field.options.map((o) => ({ value: o.id, label: o.isHidden && !forAction ? `${o.name} (${t('fields.hiddenOption')})` : o.name })),
         ]
-  return <Select value={value ?? undefined} placeholder={t('rules.choose')} onChange={(v) => onChange(v)} options={options} showSearch optionFilterProp="label" />
+  return (
+    <Select value={value ?? undefined} placeholder={anyLabel ?? t('rules.choose')} onChange={(v) => onChange(v ?? null)} options={options}
+      showSearch optionFilterProp="label" prefix={prefix} allowClear={!!anyLabel} />
+  )
 }
 
 /** Тег правила: выбрать из имеющихся или ввести новый — он создаётся сразу (как в Usedesk). Значение — id тега. */

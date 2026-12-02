@@ -9,10 +9,10 @@ namespace Relayo.Core.Automation;
 
 /// <summary>
 /// Событие для правил. Kind: client_message, operator_replied, ticket_assigned, ticket_closed, status_changed,
-/// ticket_field_changed (<paramref name="FieldId"/> — какое поле).
+/// ticket_field_changed (<paramref name="FieldId"/> — какое поле, <paramref name="Field"/> — значение до и после).
 /// </summary>
 public sealed record RuleEventInput(Guid TicketId, string Kind, Guid? MessageId = null, bool TicketCreated = false,
-    Guid? FieldId = null);
+    Guid? FieldId = null, Fields.FieldChange? Field = null);
 
 /// <summary>
 /// Сообщение правила: его нужно показать операторам, а автоответ — ещё и доставить в виджет и, если нужно, в мессенджер.
@@ -106,7 +106,7 @@ public sealed class RuleEngine(
         var stopped = false;
         foreach (var rule in rules)
         {
-            var trigger = events.FirstOrDefault(e => Triggered(rule, e, evt.FieldId));
+            var trigger = events.FirstOrDefault(e => Triggered(rule, e, evt.FieldId, evt.Field));
             if (trigger is null || !RuleMatcher.Matches(rule, context.Conditions))
                 continue;
             await ApplyAsync(rule, trigger, run, ct);
@@ -218,11 +218,25 @@ public sealed class RuleEngine(
     }
 
     /// <summary>
-    /// Срабатывает ли правило на событие. У «изменилось доп. поле» может быть указано поле: тогда только на него.
+    /// Срабатывает ли правило на событие. У «изменилось доп. поле» может быть указано поле: тогда только на него, а с
+    /// «было» / «стало» — только на такое изменение (без сведений о значениях такое событие не срабатывает).
     /// </summary>
-    private static bool Triggered(Rule rule, string kind, Guid? fieldId) =>
+    private static bool Triggered(Rule rule, string kind, Guid? fieldId, Fields.FieldChange? field) =>
         rule.Definition.WhenAll.Concat(rule.Definition.WhenAny).Any(t => t.Type == kind
-            && (kind != RuleCatalog.FieldChanged || t.FieldId is null || t.FieldId == fieldId));
+            && (kind != RuleCatalog.FieldChanged || FieldTriggered(t, fieldId, field)));
+
+    private static bool FieldTriggered(RuleTrigger t, Guid? fieldId, Fields.FieldChange? field)
+    {
+        if (t.FieldId is null)
+            return true;
+        if (t.FieldId != fieldId)
+            return false;
+        if (t.From is null && t.To is null)
+            return true;
+        return field is not null
+               && (t.From is null || RuleMatcher.FieldValueIs(field.Before, t.From))
+               && (t.To is null || RuleMatcher.FieldValueIs(field.After, t.To));
+    }
 
     /// <summary>
     /// Цепочка: изменения, которые сделали действия правил, по очереди проверяются как события. Подходят правила, которые
@@ -240,7 +254,7 @@ public sealed class RuleEngine(
                 return;
             }
             var candidates = rules.Where(r => !r.IgnoreRuleChanges && !run.Executed.Contains(r.Id)
-                                              && Triggered(r, change.Kind, change.FieldId)).ToList();
+                                              && Triggered(r, change.Kind, change.FieldId, change.Field)).ToList();
             if (candidates.Count == 0)
                 continue;
             // Условия — по тикету после изменений: сохранить их и перечитать контекст (доп. поля читаются из БД).
@@ -268,7 +282,7 @@ public sealed class RuleEngine(
         run.Executed.Add(rule.Id);
         // Что было до действий: изменения станут событиями для других правил.
         var (statusBefore, assigneeBefore, priorityBefore) = (ticket.Status, ticket.AssigneeId, ticket.Priority);
-        var changedFields = new List<Guid>();
+        var changedFields = new Dictionary<Guid, Fields.FieldChange>();
         var tagsChanged = false;
 
         foreach (var action in rule.Definition.Actions)
@@ -411,15 +425,18 @@ public sealed class RuleEngine(
                     break;
 
                 case "set_ticket_field" when action.FieldId is { } fieldId:
-                    var (changed, problem) = await fields.ApplyAsync(ticket.Id, fieldId, action.Value, ct);
+                    var (fieldChange, problem) = await fields.ApplyAsync(ticket.Id, fieldId, action.Value, ct);
                     if (problem is not null)
                         skipped.Add($"set_ticket_field: {problem}");
                     else
                     {
-                        run.TicketChanged |= changed;
-                        if (changed)
-                            changedFields.Add(fieldId);
-                        done.Add(changed ? "set_ticket_field" : "set_ticket_field (unchanged)");
+                        run.TicketChanged |= fieldChange is not null;
+                        // Поле задано дважды за правило: «было» — до первого изменения, «стало» — после последнего.
+                        if (fieldChange is not null)
+                            changedFields[fieldId] = changedFields.TryGetValue(fieldId, out var earlier)
+                                ? earlier with { After = fieldChange.After }
+                                : fieldChange;
+                        done.Add(fieldChange is not null ? "set_ticket_field" : "set_ticket_field (unchanged)");
                     }
                     break;
 
@@ -512,8 +529,9 @@ public sealed class RuleEngine(
             run.Changes.Enqueue(new RuleChange("ticket_assigned", null, rule.Name));
         if (ticket.Priority != priorityBefore)
             run.Changes.Enqueue(new RuleChange(RuleCatalog.PriorityChanged, null, rule.Name));
-        foreach (var fieldId in changedFields.Distinct())
-            run.Changes.Enqueue(new RuleChange(RuleCatalog.FieldChanged, fieldId, rule.Name));
+        foreach (var (fieldId, fieldChange) in changedFields)
+            if (fieldChange.Before != fieldChange.After)
+                run.Changes.Enqueue(new RuleChange(RuleCatalog.FieldChanged, fieldId, rule.Name, fieldChange));
         if (tagsChanged)
             run.Changes.Enqueue(new RuleChange(RuleCatalog.TagsChanged, null, rule.Name));
 
@@ -737,7 +755,7 @@ public sealed class RuleEngine(
     }
 
     /// <summary>Изменение тикета, которое сделало правило: событие для цепочки.</summary>
-    private sealed record RuleChange(string Kind, Guid? FieldId, string RuleName);
+    private sealed record RuleChange(string Kind, Guid? FieldId, string RuleName, Fields.FieldChange? Field = null);
 
     private sealed class Run(Ticket ticket, TicketRuleContext context)
     {

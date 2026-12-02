@@ -148,11 +148,11 @@ internal static class TicketEndpoints
             ClaimsPrincipal user, TicketFieldService fields, TicketService service, OperatorNotifier operators,
             AutomationEvents automation, CancellationToken ct) =>
         {
-            if (await fields.SetValueAsync(id, fieldId, UserId(user), request.Value, ct))
+            if (await fields.SetValueAsync(id, fieldId, UserId(user), request.Value, ct) is { } change)
             {
                 // Другие сотрудники с открытым тикетом перечитают поля.
                 await operators.TicketChangedAsync(await service.GetSummaryAsync(id, ct));
-                await automation.FieldChangedAsync(id, fieldId);
+                await automation.FieldChangedAsync(id, fieldId, change);
             }
             return await fields.CardAsync(id, UserId(user), ct);
         });

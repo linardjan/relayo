@@ -4,6 +4,9 @@ using Relayo.Core.Data;
 
 namespace Relayo.Core.Fields;
 
+/// <summary>Значение доп. поля до и после изменения (id варианта, текст или «true»; null — пусто): для правил «было → стало».</summary>
+public sealed record FieldChange(string? Before, string? After);
+
 public sealed record TicketFieldOptionView(Guid Id, string Name, bool IsHidden, bool IsDeleted);
 
 public sealed record TicketFieldView(
@@ -185,8 +188,8 @@ public sealed class TicketFieldService(RelayoDbContext db, RuleService rules, Ru
             .ToList();
     }
 
-    /// <summary>Значение поля, заданное сотрудником. Пусто — стереть. Возвращает false, если ничего не поменялось.</summary>
-    public async Task<bool> SetValueAsync(Guid ticketId, Guid fieldId, Guid userId, string? value, CancellationToken ct)
+    /// <summary>Значение поля, заданное сотрудником. Пусто — стереть. Возвращает null, если ничего не поменялось.</summary>
+    public async Task<FieldChange?> SetValueAsync(Guid ticketId, Guid fieldId, Guid userId, string? value, CancellationToken ct)
     {
         var ticket = await db.Tickets.SingleOrDefaultAsync(t => t.Id == ticketId, ct)
                      ?? throw new DomainException(ErrorCodes.TicketNotFound, "Ticket not found");
@@ -197,58 +200,60 @@ public sealed class TicketFieldService(RelayoDbContext db, RuleService rules, Ru
         var (groups, isAdmin) = await AccessAsync(userId, ct);
         if (!field.AvailableTo(groups, isAdmin))
             throw Invalid("This field is not available to your agent groups");
-        var (changed, problem) = await ApplyAsync(ticketId, field, value, forAgent: true, ct);
+        var (change, problem) = await ApplyAsync(ticketId, field, value, forAgent: true, ct);
         if (problem is not null)
             throw Invalid(problem);
-        if (changed)
+        if (change is not null)
         {
             ticket.MarkUpdated(time.GetUtcNow());
             await db.SaveChangesAsync(ct);
         }
-        return changed;
+        return change;
     }
 
     /// <summary>
     /// Значение поля у тикета без сохранения: правила сохраняют всё разом. Problem — почему нельзя (поле выключено,
     /// нет такого варианта).
     /// </summary>
-    public async Task<(bool Changed, string? Problem)> ApplyAsync(Guid ticketId, Guid fieldId, string? value, CancellationToken ct)
+    public async Task<(FieldChange? Change, string? Problem)> ApplyAsync(Guid ticketId, Guid fieldId, string? value, CancellationToken ct)
     {
         var field = await db.TicketFields.AsNoTracking().Include(f => f.Options).SingleOrDefaultAsync(f => f.Id == fieldId, ct);
         if (field is null)
-            return (false, "field not found");
+            return (null, "field not found");
         if (!field.IsActive)
-            return (false, $"field “{field.Name}” is disabled");
+            return (null, $"field “{field.Name}” is disabled");
         return await ApplyAsync(ticketId, field, value, forAgent: false, ct);
     }
 
-    private async Task<(bool Changed, string? Problem)> ApplyAsync(Guid ticketId, TicketField field, string? value, bool forAgent,
+    private async Task<(FieldChange? Change, string? Problem)> ApplyAsync(Guid ticketId, TicketField field, string? value, bool forAgent,
         CancellationToken ct)
     {
         var (parsed, problem) = Parse(field, value, forAgent);
         if (problem is not null)
-            return (false, problem);
+            return (null, problem);
 
         // Правило может задать одно поле дважды за запуск: второй раз находим ещё не сохранённое значение.
         var existing = db.TicketFieldValues.Local.FirstOrDefault(v => v.TicketId == ticketId && v.FieldId == field.Id
                                                                     && db.Entry(v).State != EntityState.Deleted)
                        ?? await db.TicketFieldValues.SingleOrDefaultAsync(v => v.TicketId == ticketId && v.FieldId == field.Id, ct);
+        var before = existing?.AsString is { Length: > 0 } b ? b : null;
         if (parsed is not { } set)
         {
             if (existing is null)
-                return (false, null);
+                return (null, null);
             db.TicketFieldValues.Remove(existing);
-            return (true, null);
+            return (new FieldChange(before, null), null);
         }
         if (existing is null)
         {
-            db.TicketFieldValues.Add(new TicketFieldValue(ticketId, field.Id, set.OptionId, set.Text));
-            return (true, null);
+            var added = new TicketFieldValue(ticketId, field.Id, set.OptionId, set.Text);
+            db.TicketFieldValues.Add(added);
+            return (new FieldChange(null, added.AsString), null);
         }
         if (existing.OptionId == set.OptionId && existing.Text == set.Text)
-            return (false, null);
+            return (null, null);
         existing.Set(set.OptionId, set.Text);
-        return (true, null);
+        return (new FieldChange(before, existing.AsString), null);
     }
 
     /// <summary>

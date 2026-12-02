@@ -94,14 +94,20 @@ public static partial class RuleMatcher
             case "not_contains":
                 return actual is null || !Contains(actual, value, useWordForms);
         }
-        var equals = value switch
-        {
-            "none" => actual is null,
-            "false" => actual is null or "false",
-            _ => actual is not null && string.Equals(Normalize(actual), Normalize(value), StringComparison.Ordinal),
-        };
+        var equals = FieldValueIs(actual, value);
         return condition.Operator == "neq" ? !equals : equals;
     }
+
+    /// <summary>
+    /// Значение доп. поля (null — пусто) равно значению из правила: «none» — пусто, «false» — флажок не отмечен,
+    /// иначе id варианта или текст (без учёта регистра и лишних пробелов).
+    /// </summary>
+    public static bool FieldValueIs(string? actual, string value) => value switch
+    {
+        "none" => actual is null,
+        "false" => actual is null or "false",
+        _ => actual is not null && string.Equals(Normalize(actual), Normalize(value), StringComparison.Ordinal),
+    };
 
     public static bool MatchesText(string op, string pattern, string? text, bool useWordForms, bool ignoreHtml)
     {

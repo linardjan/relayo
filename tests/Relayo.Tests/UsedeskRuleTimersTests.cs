@@ -111,11 +111,12 @@ public class UsedeskRuleTimersTests
     }
 
     [Fact]
-    public void List_change_with_the_previous_value_is_not_supported()
+    public void List_change_from_empty_to_a_missing_option_is_not_supported()
     {
+        // «Было пусто» переносится, а варианта 5 в Relayo нет.
         var m = UsedeskRuleMapping.Rule(Trigger([new("and", "ticket_changed", "ticket_field__195", "0", "5")]), Lookups);
         Assert.False(m.Complete);
-        Assert.Contains("previous value", m.Missing[0]);
+        Assert.Contains("option #5 is not in Relayo", m.Missing[0]);
     }
 
     [Fact]
@@ -165,7 +166,7 @@ public class UsedeskRuleTimersTests
     {
         var m = Channels([new("or", "channel", null, "equals", "209"), new("or", "channel", null, "equals", "173")]);
         Assert.False(m.Complete);
-        Assert.Contains("all its channels are deleted", m.Missing[0]);
+        Assert.Contains("Relayo gets no tickets from any of its channels", m.Missing[0]);
     }
 
     [Fact]
@@ -185,7 +186,7 @@ public class UsedeskRuleTimersTests
     }
 
     [Theory]
-    [InlineData("208", "is not available in Relayo")]
+    [InlineData("208", "Relayo has no vk channels")]
     [InlineData("210", "is not imported yet (import Channels first)")]
     public void Existing_channel_that_is_not_in_Relayo_is_explained(string id, string why)
     {

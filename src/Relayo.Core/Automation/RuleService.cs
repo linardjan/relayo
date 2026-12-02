@@ -168,15 +168,25 @@ public sealed class RuleService(RelayoDbContext db, Security.SecretProtector pro
         if (input.IsEnabled && actions.Count == 0)
             throw Invalid("Add at least one action in “Do”");
 
+        // «Изменилось доп. поле»: конкретное поле или, без него, любое; у поля — «было» и «стало» (пусто — любое).
+        var fieldValues = new Dictionary<RuleTrigger, (string? From, string? To)>(ReferenceEqualityComparer.Instance);
         foreach (var trigger in whenAll.Concat(whenAny))
         {
             var type = RuleCatalog.Triggers.FirstOrDefault(x => x.Type == trigger.Type)
                        ?? throw Invalid($"Unknown event “{trigger.Type}”");
             if (type.HasMinutes && trigger.Minutes is not (> 0 and <= MaxMinutes))
                 throw Invalid($"Set the number of minutes (1-{MaxMinutes}) for a timer event");
-            // «Изменилось доп. поле»: конкретное поле или, без него, любое.
             if (type.Type == RuleCatalog.FieldChanged && trigger.FieldId is { } fieldId)
-                await FieldAsync(fieldId, ct);
+            {
+                var field = await FieldAsync(fieldId, ct);
+                string? Value(string? v) => Normalize(v) is { } set ? FieldValue(field, set, forCondition: true) : null;
+                fieldValues[trigger] = (Value(trigger.From), Value(trigger.To));
+            }
+        }
+        RuleTrigger Checked(RuleTrigger x)
+        {
+            var (from, to) = fieldValues.TryGetValue(x, out var v) ? v : (null, null);
+            return Trigger(x) with { From = from, To = to };
         }
 
         var conditions = await ValidateConditionsAsync(whatAll, forField: false, ct);
@@ -215,8 +225,8 @@ public sealed class RuleService(RelayoDbContext db, Security.SecretProtector pro
         }
 
         return (name, description, new RuleDefinition(
-            whenAll.Select(Trigger).ToList(),
-            whenAny.Select(Trigger).ToList(),
+            whenAll.Select(Checked).ToList(),
+            whenAny.Select(Checked).ToList(),
             conditions,
             anyConditions,
             checkedActions));
@@ -284,7 +294,7 @@ public sealed class RuleService(RelayoDbContext db, Security.SecretProtector pro
     private static string? Normalize(string? value) => string.IsNullOrWhiteSpace(value) ? null : value.Trim();
 
     private static RuleTrigger Trigger(RuleTrigger x) =>
-        x with { Minutes = Minutes(x), FieldId = x.Type == RuleCatalog.FieldChanged ? x.FieldId : null };
+        x with { Minutes = Minutes(x), FieldId = x.Type == RuleCatalog.FieldChanged ? x.FieldId : null, From = null, To = null };
 
     private async Task<TicketField> FieldAsync(Guid? fieldId, CancellationToken ct) =>
         fieldId is { } id

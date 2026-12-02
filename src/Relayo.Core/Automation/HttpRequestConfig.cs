@@ -16,7 +16,8 @@ public sealed record HttpRequestConfig(
     IReadOnlyList<string>? Headers = null,
     IReadOnlyDictionary<string, string>? Body = null)
 {
-    public const int UrlMaxLength = 2000;
+    /// <summary>Адрес с текстом в запросе (sendMessage?text=… у Telegram: кириллица — 6 символов на букву) бывает длинным.</summary>
+    public const int UrlMaxLength = 8000;
     public const int MaxHeaders = 20;
     public const int MaxBodyFields = 50;
     public const int ValueMaxLength = 4000;
@@ -86,7 +87,9 @@ public sealed record HttpRequestConfig(
             return "Method must be GET or POST";
         if (Url.Contains(Mask, StringComparison.Ordinal))
             return "Enter the full URL: the saved one was replaced";
-        if (Url.Length > UrlMaxLength || !Uri.TryCreate(Url.Replace("{", "x").Replace("}", "x"), UriKind.Absolute, out var uri)
+        if (Url.Length > UrlMaxLength)
+            return $"URL must be up to {UrlMaxLength} characters";
+        if (!Uri.TryCreate(Url.Replace("{", "x").Replace("}", "x"), UriKind.Absolute, out var uri)
             || uri.Scheme is not ("http" or "https"))
             return "URL must be an absolute http(s) address";
         if (Headers is { Count: > MaxHeaders })

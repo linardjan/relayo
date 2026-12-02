@@ -5,6 +5,9 @@ export interface RuleTrigger {
   minutes?: number | null
   /** У «изменилось доп. поле»: какое поле; пусто — любое. */
   fieldId?: string | null
+  /** У того же события с полем: значение до и после изменения (как у условий); пусто — любое. */
+  from?: string | null
+  to?: string | null
 }
 
 export interface RuleCondition {
