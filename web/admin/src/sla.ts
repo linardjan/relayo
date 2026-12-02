@@ -17,8 +17,11 @@ export function parseDuration(text: string): number | null {
   return rest.trim() === '' && total > 0 ? total : null
 }
 
-/** Секунды → «1d 2h 30m» (секунды — только если меньше минуты осталось). */
-export function formatDuration(seconds: number): string {
+/**
+ * Секунды → «1d 2h 30m». Обратный отсчёт (по умолчанию) — секунды, только если осталось меньше минуты;
+ * exact — цель политики, без потери секунд («1m 30s»).
+ */
+export function formatDuration(seconds: number, exact = false): string {
   const parts: string[] = []
   let left = Math.abs(Math.round(seconds))
   for (const [unit, size] of [['d', 86400], ['h', 3600], ['m', 60]] as const) {
@@ -27,6 +30,6 @@ export function formatDuration(seconds: number): string {
       left %= size
     }
   }
-  if (left > 0 || parts.length === 0) parts.push(`${left}s`)
+  if (parts.length === 0 || (exact && left > 0)) parts.push(`${left}s`)
   return parts.join(' ')
 }

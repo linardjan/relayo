@@ -124,9 +124,24 @@ public sealed record UsedeskField(
     IReadOnlyList<UsedeskFieldCondition> Conditions,
     bool Deleted = false);
 
+/// <summary>
+/// Цель политики SLA (sla_options): метрика (sla_option_types.key: first_reply_time / next_reply_time / close_time,
+/// в коде Usedesk — first_reply / next_reply / close), приоритет (sla_priorities.key; null — без приоритета) и время
+/// в секундах (0 — цели нет).
+/// </summary>
+public sealed record UsedeskSlaTarget(int Id, string? Metric, string? Priority, long Seconds);
+
+/// <summary>
+/// Политика SLA Usedesk (sla, docs/usedesk-migration.md, 2.16). <paramref name="ChannelId"/> — канал политики
+/// (наследие, с 2022 года не используется).
+/// </summary>
+public sealed record UsedeskSlaPolicy(int Id, string Name, bool Enabled, bool IsDefault, bool Deleted, bool UseWorkTime,
+    bool CountPrivateComments, bool ByAssignee, int Sort, int? ChannelId, IReadOnlyList<UsedeskSlaTarget> Targets);
+
 /// <summary>Всё, что импорт настроек читает из Usedesk: записей немного, читаются разом.</summary>
 /// <param name="Rules">null — таблиц правил в базе нет.</param>
 /// <param name="Fields">null — таблиц доп. полей в базе нет.</param>
+/// <param name="Sla">null — таблиц SLA в базе нет.</param>
 public sealed record UsedeskSnapshot(
     IReadOnlyList<UsedeskUser> Users,
     IReadOnlyList<UsedeskChannel> Channels,
@@ -137,7 +152,8 @@ public sealed record UsedeskSnapshot(
     bool GuidTableFound,
     IReadOnlyList<UsedeskGroup> Groups,
     IReadOnlyList<UsedeskTrigger>? Rules = null,
-    IReadOnlyList<UsedeskField>? Fields = null);
+    IReadOnlyList<UsedeskField>? Fields = null,
+    IReadOnlyList<UsedeskSlaPolicy>? Sla = null);
 
 public sealed record UsedeskLogin(string Host, int Port, string Database, string Username, string Password, int CompanyId);
 
@@ -259,8 +275,9 @@ public sealed class UsedeskSource
 
         var rules = await ReadRulesAsync(db, company, ct);
         var fields = await ReadFieldsAsync(db, company, ct);
+        var sla = await ReadSlaAsync(db, company, ct);
 
-        return new UsedeskSnapshot(users, channels, telegram, pact, widgets, messengers, guidTableFound, groups, rules, fields);
+        return new UsedeskSnapshot(users, channels, telegram, pact, widgets, messengers, guidTableFound, groups, rules, fields, sla);
     }
 
     /// <summary>
@@ -298,6 +315,42 @@ public sealed class UsedeskSource
 
             return fields.Select(f => new UsedeskField(f.Id, f.Name, f.Type, f.Parent, f.Required, f.Active, f.Hidden, f.AddTag,
                 f.Mask, f.Api, f.Sort, options[f.Id].ToList(), conditions[f.Id].ToList(), f.Deleted)).ToList();
+        }
+        catch (MySqlException ex) when (ex.Number == TableNotFound)
+        {
+            return null;
+        }
+    }
+
+    /// <summary>
+    /// Политики SLA нашей компании с целями, в порядке Usedesk (sort, затем id), удалённые — в конце: на них ссылаются
+    /// правила и старые тикеты, переносятся помеченными. null — таблиц SLA в базе нет.
+    /// </summary>
+    private static async Task<List<UsedeskSlaPolicy>?> ReadSlaAsync(MySqlConnection db, int company, CancellationToken ct)
+    {
+        try
+        {
+            // `default` — зарезервированное слово MySQL: в обратных кавычках.
+            var policies = await ListAsync(db, """
+                SELECT id, name, enabled, `default`, deleted, use_work_time, count_private_comments, by_assignee, sort, channel_id
+                FROM sla WHERE company_id = @company ORDER BY deleted, sort, id
+                """, company, r => (Id: Int(r, "id"), Name: Str(r, "name") ?? "", Enabled: Bool(r, "enabled"),
+                IsDefault: Bool(r, "default"), Deleted: Bool(r, "deleted"), UseWorkTime: Bool(r, "use_work_time"),
+                CountPrivate: Bool(r, "count_private_comments"), ByAssignee: Bool(r, "by_assignee"), Sort: Int(r, "sort"),
+                Channel: IntOrNull(r, "channel_id") is > 0 and var c ? c : (int?)null), ct);
+            // Метрика и приоритет — по ключам справочников: id справочников у разных установок Usedesk могут различаться.
+            var targets = (await ListAsync(db, """
+                SELECT o.id, o.sla_id, t.`key` AS metric, p.`key` AS priority, o.value
+                FROM sla_options o JOIN sla s ON s.id = o.sla_id
+                LEFT JOIN sla_option_types t ON t.id = o.sla_option_type_id
+                LEFT JOIN sla_priorities p ON p.id = o.priority_id
+                WHERE s.company_id = @company ORDER BY o.id
+                """, company, r => (Policy: Int(r, "sla_id"), Item: new UsedeskSlaTarget(Int(r, "id"), Str(r, "metric"),
+                Str(r, "priority"), r["value"] is DBNull ? 0 : Convert.ToInt64(r["value"]))), ct))
+                .ToLookup(x => x.Policy, x => x.Item);
+
+            return policies.Select(p => new UsedeskSlaPolicy(p.Id, p.Name, p.Enabled, p.IsDefault, p.Deleted, p.UseWorkTime,
+                p.CountPrivate, p.ByAssignee, p.Sort, p.Channel, targets[p.Id].ToList())).ToList();
         }
         catch (MySqlException ex) when (ex.Number == TableNotFound)
         {

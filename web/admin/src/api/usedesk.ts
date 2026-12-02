@@ -24,7 +24,7 @@ export interface UsedeskConnectionInput {
   companyId: number
 }
 
-export type UsedeskImportKind = 'Groups' | 'Users' | 'Email' | 'Telegram' | 'WhatsApp' | 'Widgets' | 'Fields' | 'Rules'
+export type UsedeskImportKind = 'Groups' | 'Users' | 'Email' | 'Telegram' | 'WhatsApp' | 'Widgets' | 'Fields' | 'Sla' | 'Rules'
 
 export interface UsedeskPreviewRow {
   id: number
@@ -47,6 +47,7 @@ export interface UsedeskPreview {
   widgets: UsedeskPreviewRow[]
   rules: UsedeskPreviewRow[]
   fields: UsedeskPreviewRow[]
+  sla: UsedeskPreviewRow[]
   warnings: string[]
 }
 

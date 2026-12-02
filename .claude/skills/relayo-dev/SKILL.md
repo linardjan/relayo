@@ -74,6 +74,7 @@ Internal применяет миграции и DevSeed при старте; Pub
 | Теги: справочник, карточка, фильтр, правила и цепочка | `node tools/checks/tags.cjs` |
 | Кнопки в ответах правил (меню бота): виджет, нажатие, переписка сотрудника | `node tools/checks/buttons.cjs` |
 | Таймеры «не менялся N минут», «с создания прошло», заметка-событие, «тег содержит», «последнее сообщение от» (~4 мин) | `node tools/checks/ticket-timers.cjs` |
+| SLA: время работы офиса, политики, сроки и пауза, результаты, фильтр «нарушено», правила «до срока / нарушен», статус Opened (~2,5 мин) | `node tools/checks/sla.cjs` |
 | Цепочки правил: изменения от правил, защита от зацикливания, «не запускать от других правил» | `node tools/checks/chains.cjs` |
 | Почтовый канал: настройки и проверка входа на поддельные IMAP/SMTP | `node tools/checks/email.cjs` |
 | Импорт из Usedesk (тестовая MySQL: `docker compose --profile usedesk up -d usedesk-mysql`) | `node tools/checks/usedesk-import.cjs` |

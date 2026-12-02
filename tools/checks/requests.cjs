@@ -75,7 +75,7 @@ const client = (token) => async (method, path, body) => {
     // «Взять запрос»: самый старый свободный
     const next = await op('POST', '/api/tickets/take-next')
     taken = next.body?.id
-    const oldestFree = (await search('status=New&status=InProgress&status=WaitingClient&assignee=none&pageSize=100')).items
+    const oldestFree = (await search('status=New&status=Opened&status=InProgress&status=WaitingClient&assignee=none&pageSize=100')).items
     check('take-next assigns the oldest free ticket', next.status === 200 && next.body.assigneeId === operatorId
       && oldestFree.every((x) => x.createdAt >= next.body.createdAt), String(next.status))
     // Сразу вернуть в очередь: на пустой базе это может быть тот же тикет, который закрывается ниже, а закрытый

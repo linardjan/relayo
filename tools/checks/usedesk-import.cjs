@@ -1,5 +1,5 @@
 // Импорт из Usedesk: подключение к тестовой MySQL (docker compose --profile usedesk up -d usedesk-mysql),
-// предпросмотр, перенос групп, сотрудников, почты, Telegram, WhatsApp, виджетов, доп. полей и правил. В конце удаляет созданное и подключение.
+// предпросмотр, перенос групп, сотрудников, почты, Telegram, WhatsApp, виджетов, доп. полей, политик SLA и правил. В конце удаляет созданное и подключение.
 const fs = require('fs')
 const path = require('path')
 const { execFileSync } = require('child_process')
@@ -29,6 +29,8 @@ const db = (sql) => execFileSync('node', [path.join(__dirname, 'db.cjs'), sql], 
     // Поля: дочернее нельзя оставить без родителя — удаляем в два прохода.
     for (let pass = 0; pass < 2; pass++)
       for (const row of (p.fields ?? []).filter((r) => r.importedId)) await call('DELETE', `/ticket-fields/${row.importedId}`)
+    // Политики SLA API только помечает удалёнными (на них ссылаются тикеты): перенесённые проверкой — из БД.
+    db('DELETE FROM sla_policies WHERE usedesk_id IS NOT NULL')
     for (const key of ['widgets', 'email', 'telegram', 'whatsApp', 'users', 'groups'])
       for (const row of p[key].filter((r) => r.importedId)) await call('DELETE', `${links[key]}/${row.importedId}`)
     // Пользователей AD API не удаляет (их убирает синхронизация) — тестовых убираем из БД. Id — из tools/usedesk-mock.
@@ -158,21 +160,47 @@ const db = (sql) => execFileSync('node', [path.join(__dirname, 'db.cjs'), sql], 
     p = await preview()
     const option = (field, usedeskName) => fields[field].options.find((o) => o.name === usedeskName).id
 
+    // Политики SLA — до правил: правила ставят и проверяют политику
+    const slaRow = (id) => p.sla.find((x) => x.id === id)
+    check('preview: SLA policies of our company, deleted last', p.sla.map((x) => x.id).join() === '1,2,3,4' && slaRow(4).deleted
+      && slaRow(4).name === 'Старая (deleted)', p.sla.map((x) => `${x.id} ${x.name}`).join())
+    check('preview: SLA details and notes', slaRow(1).details === '8 targets · default'
+      && slaRow(2).notes.some((n) => /set twice/.test(n)) && slaRow(2).notes.some((n) => /without a priority/.test(n))
+      && slaRow(2).notes.some((n) => /Office hours/.test(n)) && slaRow(2).notes.some((n) => /channel #11/.test(n))
+      && slaRow(3).notes.some((n) => /No targets/.test(n)), JSON.stringify(p.sla.map((x) => [x.details, x.notes])))
+    check('preview: rules wait for SLA policies', rule0(p, 313).notes.some((n) => /SLA policy #2 is not imported yet/.test(n)), rule0(p, 313).notes.join(' | '))
+    const hadDefault = (await call('GET', '/sla')).body.some((x) => x.isDefault)
+    const slaImported = await call('POST', '/usedesk/import', { kind: 'Sla', ids: [1, 2, 3, 4] })
+    check('SLA policies imported without a site', slaImported.body?.imported === 4 && slaImported.body.skipped.length === 0, JSON.stringify(slaImported.body))
+    const policies = Object.fromEntries((await call('GET', '/sla')).body.filter((x) => x.usedeskId).map((x) => [x.usedeskId, x]))
+    const target = (x, metric, priority) => x?.targets.find((t) => t.metric === metric && t.priority === priority)?.seconds
+    check('SLA 1: targets in seconds, zero target dropped, default if Relayo had none', policies[1]?.targets.length === 8
+      && target(policies[1], 'FirstReply', 'Low') === 1200 && target(policies[1], 'Resolution', 'Medium') === 86400
+      && target(policies[1], 'NextReply', 'Extreme') === undefined && policies[1].isDefault === !hadDefault, JSON.stringify(policies[1]))
+    check('SLA 2: first of two targets, office hours, notes count, by assignee', JSON.stringify(policies[2]?.targets) === JSON.stringify([
+      { metric: 'FirstReply', priority: 'Medium', seconds: 60 }, { metric: 'NextReply', priority: 'Medium', seconds: 180 }])
+      && policies[2].useWorkingHours && policies[2].countNotes && policies[2].byAssignee && !policies[2].isDefault, JSON.stringify(policies[2]))
+    check('SLA 3: disabled; SLA 4: deleted, not listed', policies[3] && !policies[3].isEnabled && !policies[4]
+      && db('SELECT is_deleted FROM sla_policies WHERE usedesk_id = 4') === 't', JSON.stringify(policies[3]))
+    const slaAgain = await call('POST', '/usedesk/import', { kind: 'Sla', ids: [1] })
+    check('second SLA import does not duplicate', slaAgain.body?.imported === 0 && /Already imported/.test(slaAgain.body.skipped[0]?.reason ?? ''), JSON.stringify(slaAgain.body))
+    p = await preview()
+
     // Правила — последними: ссылаются на сотрудников, группы, каналы и поля
     const rule = (id) => p.rules.find((r) => r.id === id)
-    check('preview: rules of our company in the Usedesk order, deleted last', p.rules.map((r) => r.id).join() === '302,303,301,304,307,308,309,310,311,312,305'
+    check('preview: rules of our company in the Usedesk order, deleted last', p.rules.map((r) => r.id).join() === '302,303,301,304,307,308,309,310,311,312,313,314,315,316,305'
       && rule(305).deleted && rule(305).name === 'Удалённое (deleted)', p.rules.map((r) => r.id).join())
     check('preview: unsupported parts are listed', rule(312).notes.some((n) => /Action “post_query/.test(n)) && rule(312).notes[0].startsWith('Imported disabled')
       && !rule(302).notes.some((n) => n.startsWith('Not imported')), [...rule(302).notes, ...rule(312).notes].join(' | '))
     check('preview: complete rule has no missing parts', !rule(301).notes.some((n) => n.startsWith('Not imported')) && !rule(303).notes.some((n) => n.startsWith('Not imported')),
       [...rule(301).notes, ...rule(303).notes].join(' | '))
     const before = (await rulesApi('GET', '/')).body.length
-    const imported = await call('POST', '/usedesk/import', { kind: 'Rules', ids: [301, 302, 303, 304, 307, 308, 309, 310, 311, 312] })
-    check('rules imported without a site', imported.body?.imported === 10 && imported.body.skipped.length === 0, JSON.stringify(imported.body))
+    const imported = await call('POST', '/usedesk/import', { kind: 'Rules', ids: [301, 302, 303, 304, 307, 308, 309, 310, 311, 312, 313, 314, 315, 316] })
+    check('rules imported without a site', imported.body?.imported === 14 && imported.body.skipped.length === 0, JSON.stringify(imported.body))
     p = await preview()
     const list = (await rulesApi('GET', '/')).body
     const byUsedesk = Object.fromEntries([301, 302, 303, 304].map((id) => [id, list.find((r) => r.id === rule(id).importedId)]))
-    check('rules appended in the Usedesk order', list.slice(before).map((r) => r.id).join() === [302, 303, 301, 304, 307, 308, 309, 310, 311, 312].map((id) => rule(id).importedId).join(),
+    check('rules appended in the Usedesk order', list.slice(before).map((r) => r.id).join() === [302, 303, 301, 304, 307, 308, 309, 310, 311, 312, 313, 314, 315, 316].map((id) => rule(id).importedId).join(),
       list.map((r) => r.name).join(' | '))
     check('enabled only when complete and enabled in Usedesk', byUsedesk[301].isEnabled && byUsedesk[302].isEnabled && byUsedesk[303].isEnabled && !byUsedesk[304].isEnabled,
       JSON.stringify(Object.values(byUsedesk).map((r) => [r.name, r.isEnabled])))
@@ -226,6 +254,23 @@ const db = (sql) => execFileSync('node', [path.join(__dirname, 'db.cjs'), sql], 
     const r312 = (await rulesApi('GET', `/${rule(312).importedId}`)).body
     check('rule 312: Usedesk API request imported disabled', !r312.isEnabled && /calls the Usedesk API/.test(r312.description ?? '') && !/fake-token/.test(JSON.stringify(r312)),
       r312.description)
+    const sla = (id) => policies[id].id
+    const r313 = (await rulesApi('GET', `/${rule(313).importedId}`)).body
+    check('rule 313: SLA policy condition and action', r313.isEnabled
+      && JSON.stringify(r313.definition.whatAll) === JSON.stringify([{ field: 'sla_policy', operator: 'neq', value: sla(2), fieldId: null }])
+      && JSON.stringify(r313.definition.actions) === JSON.stringify([{ type: 'set_sla_policy', value: sla(2), fieldId: null }]), JSON.stringify(r313.definition))
+    const r314 = (await rulesApi('GET', `/${rule(314).importedId}`)).body
+    check('rule 314: 10 minutes before an SLA deadline', r314.isEnabled
+      && JSON.stringify(r314.definition.whenAll) === JSON.stringify([{ type: 'sla_due_soon', minutes: 10, fieldId: null }])
+      && rule(314).notes.some((n) => /calendar minutes/.test(n)), JSON.stringify(r314.definition.whenAll))
+    const r315 = (await rulesApi('GET', `/${rule(315).importedId}`)).body
+    check('rule 315: an hour after the deadline, policy from JSON', r315.isEnabled
+      && JSON.stringify(r315.definition.whenAll) === JSON.stringify([{ type: 'sla_breached', minutes: 60, fieldId: null }])
+      && r315.definition.whatAll[0]?.value === sla(2) && r315.definition.actions[0]?.value === sla(1), JSON.stringify(r315.definition))
+    const r316 = (await rulesApi('GET', `/${rule(316).importedId}`)).body
+    check('rule 316: pair that never fires in Usedesk — disabled', !r316.isEnabled && /never fires in Usedesk/.test(r316.description ?? ''), r316.description)
+    const usedPolicy = await call('DELETE', `/sla/${sla(2)}`)
+    check('an SLA policy used by rules cannot be deleted', usedPolicy.status === 409, `${usedPolicy.status} ${usedPolicy.body?.title ?? ''}`)
     const usedField = await call('DELETE', `/ticket-fields/${fields[55].id}`)
     check('a field used by rules cannot be deleted', usedField.status === 409 && /rule “Бот выбора языка”/.test(usedField.body?.title ?? ''), JSON.stringify(usedField.body))
     const rulesAgain = await call('POST', '/usedesk/import', { kind: 'Rules', ids: [301] })
@@ -234,7 +279,7 @@ const db = (sql) => execFileSync('node', [path.join(__dirname, 'db.cjs'), sql], 
     await cleanup()
     const forget = await call('DELETE', '/usedesk/connection')
     check('connection forgotten', forget.status === 204 && db('SELECT COUNT(*) FROM usedesk_connection') === '0')
-    const left = db('SELECT (SELECT COUNT(*) FROM rules WHERE usedesk_id IS NOT NULL) + (SELECT COUNT(*) FROM ticket_fields WHERE usedesk_id IS NOT NULL) + (SELECT COUNT(*) FROM users WHERE usedesk_id IS NOT NULL) + (SELECT COUNT(*) FROM agent_groups WHERE usedesk_id IS NOT NULL) + (SELECT COUNT(*) FROM widgets WHERE usedesk_channel_id IS NOT NULL) + (SELECT COUNT(*) FROM email_channels WHERE usedesk_channel_id IS NOT NULL) + (SELECT COUNT(*) FROM whatsapp_channels WHERE usedesk_channel_id IS NOT NULL)')
+    const left = db('SELECT (SELECT COUNT(*) FROM rules WHERE usedesk_id IS NOT NULL) + (SELECT COUNT(*) FROM sla_policies WHERE usedesk_id IS NOT NULL) + (SELECT COUNT(*) FROM ticket_fields WHERE usedesk_id IS NOT NULL) + (SELECT COUNT(*) FROM users WHERE usedesk_id IS NOT NULL) + (SELECT COUNT(*) FROM agent_groups WHERE usedesk_id IS NOT NULL) + (SELECT COUNT(*) FROM widgets WHERE usedesk_channel_id IS NOT NULL) + (SELECT COUNT(*) FROM email_channels WHERE usedesk_channel_id IS NOT NULL) + (SELECT COUNT(*) FROM whatsapp_channels WHERE usedesk_channel_id IS NOT NULL)')
     check('imported data cleaned up', left === '0', left)
   }
   console.log(failed ? `${failed} FAILED` : 'ALL PASSED')

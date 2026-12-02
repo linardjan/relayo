@@ -451,7 +451,7 @@ WhatsApp.
 | `last_user_commented_at` | `no_client_reply` | По времени от последнего ответа сотрудника — то же |
 | `reminder_run` | `reminder_fired` | **Сделано**: напоминание сработало (без условия по времени) |
 | `time_until_reminder`, `reminder` | — | За N до напоминания — **нет**, правило выключенным |
-| `sla_before_next_fail`, `sla_after_last_fail` | — | N до / после нарушения SLA. Нет SLA — не переносим |
+| `sla_before_next_fail`, `sla_after_last_fail` | `sla_due_soon`, `sla_breached` (минуты) | **Сделано** (02.12.2026): «до нарушения» + `sla_*_less N` — за N до любого срока тикета (сразу, если осталось меньше); «после нарушения» + `sla_*_more N` — через N после пропущенного срока. Обратные пары Usedesk не планирует вовсе (правило там не срабатывало) — выключенным. Рабочее время (`sla_working_time_*`) — календарные минуты (при круглосуточном графике то же), с пометкой |
 
 **Что меняется или как сравнивается (`condition`)**
 
@@ -468,7 +468,7 @@ WhatsApp.
 | `datetime_passed`, `datetime_not_passed` | те же | интервал (`15м`, `1д`, `0д 0ч 0м 5с`; бывает пусто) | «Прошло N» / «не прошло N»: `passed` — наш таймер с `Minutes` = N, `not_passed` — как `datetime_less_than`. Даты (`05/01/2026`) в этом столбце есть только у других компаний экземпляра |
 | `datetime_working_time` | те же | `working_time`, `not_working_time` | Рабочее время компании: «сообщение клиента в нерабочее время» → `out_of_hours_message`; прочее — **нет**, условие «рабочее время» (п. 3.5, 3.6 ТЗ) |
 | `datetime_group_working_time` | те же | `group-N` | Рабочее время группы (`user_groups.custom_working_time`) — **нет**, вместе с рабочим временем групп |
-| `sla_calendar_less`, `sla_calendar_more`, `sla_working_time_more` | `sla_before_next_fail`, `sla_after_last_fail` | интервал | Нет SLA — не переносим |
+| `sla_calendar_less`, `sla_calendar_more`, `sla_working_time_less`, `sla_working_time_more` | `sla_before_next_fail`, `sla_after_last_fail` | интервал (`10м`, `1ч`) | **Сделано**: см. `sla_before_next_fail` выше. В условиях правил (`trigger_conditions`) «до срока меньше N» у нас нет — выключенным |
 | `reminder_calendar_less` | `time_until_reminder`, `reminder_run` | интервал | Сколько осталось до напоминания — **нет**, правило выключенным |
 
 Пары `target × condition` выведены по смыслу; у `message_from_*`, `always`, `trigger` `condition`, вероятно, тоже
@@ -530,7 +530,7 @@ WhatsApp.
 | `tag` | `text_equals`, `text_not_equals` (на проде; `equals` / `not_equals` тоже) | `tag` (`eq` — тег есть, `neq` — нет) | **Сделано**. Тег по имени (без учёта регистра); нет в Relayo — создаётся при импорте. Тег, который ставит доп. поле с `add_tag` (`Поле:значение` или имя варианта), — условием на поле. `text_contains` / `text_not_contains` — условие `tag_name` (`contains` / `not_contains`): имя хотя бы одного тега тикета содержит текст / ни одно не содержит, без учёта регистра (сделано 01.12.2026). Прочие операторы — правило выключенным. На проде: `Распределить` (67), `Напоминание` (67), `назначение` (11), `отбивка_pers` (7)… |
 | `ticket_field__N` | `ticket_field_equals`, `ticket_field_is_not_equal`, `text_*` | — | **Сделано**: условие `ticket_field` (`eq`, `neq`, у текста ещё `contains`, `not_contains`). `N` — `ticket_fields.usedesk_id`; значение списка — `ticket_field_options.usedesk_id`, `0` и пусто — «нет значения»; флажок — `1` / `0`. Поле не перенесено — правило выключенным («import Ticket fields first»). Значения `exists` / `does_not_exist` — «заполнено» / «не заполнено»: `neq none` / `eq none` (у флажка — `false`), с `ticket_field_is_not_equal` наоборот (01.12.2026). В нашей базе встречаются 26, 41, 29, 54, 51, 195, 86, 89, 55, 134, 122, 77, 116, 127, 123, 31, 6 |
 | `ticket_priority` | `ticket_priority_equals`, `ticket_priority_not_equals`, `ticket_priority_more`, `ticket_priority_less` | `priority` (`eq` / `neq`) | **Сделано** для «равно / не равно»; «выше / ниже» — нет, правило выключенным |
-| `sla_policy` | `equals`, `not_equals` | — | Нет SLA. Не переносим |
+| `sla_policy` | `equals`, `not_equals` | `sla_policy` (`eq` / `neq`) | **Сделано** (02.12.2026): id политики → перенесённая политика (без политики по умолчанию в условии — тоже как в Usedesk: у тикета без своей — по умолчанию). Политика не перенесена — правило выключенным; без значения — условие пропускается |
 | `reminder`, `ticket_reminder` | `yes`, `no`; `reminder_calendar_*`, `reminder_working_time_*` | `has_reminder` | **Сделано** для «да / нет»; «до напоминания меньше / больше N» — нет |
 | `last_client_comment_cc_bcc` | `yes`, `no` (вероятно) | — | Копии писем (CC/BCC) — только почта. Не переносим, пока нет почтового канала |
 
@@ -572,7 +572,7 @@ WhatsApp.
 | `update_priority` | `set_priority` | **Сделано**: `low`, `medium`, `urgent`, `extreme` (на проде, все правила: 6 / 7 / 77 / 1) |
 | `update_type` | — | Тип тикета (вопрос, проблема…) — у нас нет. Не переносим, если не пользуются |
 | `update_company` | — | Компания клиента — у нас нет. На проде значение — число (`22` — 23 правила, `431` — 1), а не JSON `{type, field, regexp}` из кода Usedesk: вероятно, id компании клиента |
-| `update_sla_policy` | — | Нет SLA. На проде значение — id политики (`8` — 39 правил, `2` — 20, `10` — 16, `6` — 13, ещё 42, 11, 23, 13), а не JSON `{sla_policy_id, sla_slot_id}` из кода Usedesk |
+| `update_sla_policy` | `set_sla_policy` | **Сделано** (02.12.2026). На проде значение — id политики (`8` — 39 правил, `2` — 20, `10` — 16, `6` — 13, ещё 42, 11, 23, 13), а не JSON `{sla_policy_id, sla_slot_id}` из кода Usedesk |
 | `reminders_add` | `set_reminder` | **Сделано**: `delay` → «через N» (`after:<минуты>`, до 30 дней), `time` → «в ЧЧ:ММ» (`at:ЧЧ:ММ`, ближайшее по часовому поясу компании). `date`, `repeat`, `day_of_week`, `next_day` — нет, правило выключенным; `comment` не переносится |
 | `reminders_clear` | `clear_reminder` | **Сделано** (значение пустое) |
 
@@ -588,7 +588,7 @@ WhatsApp.
 | `assign_free_agent_online` | 153 / 139 | Есть — `assign_least_busy` |
 | `update_assignee` | 110 / 110 | Есть — `set_group` |
 | `post_query` | 96 | Есть — `http_request`; 40 правил в API Usedesk — выключенными |
-| `update_sla_policy` | 87 | Нет SLA |
+| `update_sla_policy` | 87 | Есть — `set_sla_policy` (политики переносятся разделом SLA policies) |
 | `ticket_field__N` | 66 (поле 137), 34 (195), 13 (211), 12 (138, 41), 11 (129), 10 (28, 16), остальные ≤ 4 | Есть |
 | `create_private_comment` | 48 | Есть |
 | `reminders_clear` / `reminders_add` | 33 / 22 | Есть — `clear_reminder` / `set_reminder` |
@@ -723,7 +723,7 @@ _Доп. поля — раздел 2.13, макросы — 2.14._
    правило X».
 6. **Действия**: сделаны HTTP-запрос (`http_request`), «внутренняя заметка» (`add_note`), «пометить VIP» (`set_vip`), оператор `neq` у текста.
 
-Приоритет и напоминания — сделаны (01.12.2026). Не переносим пока: SLA, тип и компания тикета.
+Приоритет и напоминания — сделаны (01.12.2026), SLA — 02.12.2026. Не переносим пока: тип и компания тикета.
 
 ### 2.13. `ticket_fields` → доп. поля тикета (сделано, кроме значений у тикетов)
 
@@ -1052,13 +1052,13 @@ _Доп. поля — раздел 2.13, макросы — 2.14._
 - Список запросов: колонки «срок первого / следующего ответа / решения», сортировка по сроку, фильтры «уложились /
   нарушено» по истории.
 
-**Состояние в Relayo (01.12.2026, работа прервана — на стенде ещё не проверено).**
+**Состояние в Relayo (02.12.2026: проверено на стенде, `tools/checks/sla.cjs`).**
 
 Решения пользователя: пауза SLA — как в Usedesk (статус «ждём клиента» и ручной «в работе»); статус «In progress» —
 ручной, как в Usedesk, а то, что Relayo ставил сам, — новый статус «Opened»; рабочее время — календарь компании (у вас
 24/7); историю SLA (`sla_reply_history`, `sla_close_time_history`) переносить вместе с тикетами.
 
-Сделано (код собирается, модульные тесты проходят):
+Сделано (проверено на стенде — `tools/checks/sla.cjs`; модульные тесты `WorkingCalendarTests`):
 - статус `Opened`: автоматически вместо `InProgress` (сообщение клиента у тикета с исполнителем, назначение,
   напоминание); `InProgress` — только вручную или правилом, сообщение клиента его не сбрасывает; Usedesk 1 (Opened) →
   `Opened`; миграция переводит старые `InProgress` в `Opened`; в админке — статус, цвет, фильтр «Opened»;
@@ -1073,21 +1073,21 @@ _Доп. поля — раздел 2.13, макросы — 2.14._
   `sla_policy_id`, `sla_started_at` (смена политики, переоткрытие);
 - правила: события «до срока SLA N минут» (`sla_due_soon`) и «SLA нарушен N минут» (`sla_breached`), условие
   `sla_policy`, действие `set_sla_policy`;
-- карточка тикета (политика и сроки с обратным отсчётом), колонка SLA и фильтр «SLA нарушено» в списке запросов.
+- карточка тикета (политика и сроки с обратным отсчётом), колонка SLA и фильтр «SLA нарушено» в списке запросов;
+- 02.12.2026: стили страниц; в шапке запроса вместо неактивной кнопки «No SLA» — плашка с ближайшим сроком (цвет
+  по состоянию, в подсказке — политика и все сроки); правило «до срока N минут» срабатывает сразу, если при заведении
+  срока до него уже меньше N минут (условие «осталось ≤ N», как в Usedesk);
+- 02.12.2026: импорт из Usedesk — раздел «SLA policies» (политики с целями, удалённые помеченными) и SLA в правилах
+  (`update_sla_policy` → `set_sla_policy`, условие `sla_policy`, `sla_before_next_fail` / `sla_after_last_fail` →
+  `sla_due_soon` / `sla_breached`); проверка — `tools/checks/usedesk-import.cjs`, тесты — `UsedeskSlaMappingTests`.
+  График офиса (`companies.work_*`) не переносится: у вас круглосуточно, это график Relayo по умолчанию.
 
 Осталось:
-1. Перезапустить Internal (миграция `SlaAndOfficeHours`), проверить на стенде, написать `tools/checks/sla.cjs`;
-   прогнать проверки, где ждут `InProgress` после назначения (requests, e2e, engine…); скриншоты страниц.
-2. Стили новых страниц (`sla-policy-row`, `sla-matrix`, `office-hours`, `office-day`, `ticket-sla`, `request-sla`) —
-   ещё не написаны.
-3. Модульные тесты: `WorkingCalendar`, сопоставление импорта SLA.
-4. Импорт из Usedesk: политики (`sla` + `sla_options`, раздел на странице импорта), правила (`update_sla_policy` →
-   `set_sla_policy`, `sla_policy`, `sla_before_next_fail` / `sla_after_last_fail` → `sla_due_soon` / `sla_breached`;
-   «рабочее время» при 24/7 — как календарное), график `companies.work_*` (у вас 24/7 — по умолчанию);
-   с импортом тикетов — `tickets_to_sla`, история, в день переключения — `sla_data` открытых тикетов.
-5. Правила, перенесённые раньше со статусом Usedesk 1 (Opened), были `New` — перенести заново.
-6. Отчёт SLA (по `ticket_sla_results`), документация (architecture.md, ТЗ).
-7. Мелочи: правка целей пересчитывает сроки, но таймеры правил «до срока / после» перезаводятся только со следующим
+1. С импортом тикетов: `tickets_to_sla` → `tickets.sla_policy_id`, история (`sla_reply_history`,
+   `sla_close_time_history` → `ticket_sla_results`), в день переключения — `sla_data` открытых тикетов.
+2. Правила, перенесённые раньше со статусом Usedesk 1 (Opened), были `New` — перенести заново.
+3. Отчёт SLA (по `ticket_sla_results`), документация (architecture.md, ТЗ).
+4. Мелочи: правка целей пересчитывает сроки, но таймеры правил «до срока / после» перезаводятся только со следующим
    событием тикета; `by_assignee` — пока только «в результатах исполнитель»; ключ `requests.views.slaBreached` без
    готового фильтра слева.
 
@@ -1169,10 +1169,11 @@ Usedesk (сервер, БД, пользователь с правом чтени
 | WhatsApp | `pact_settings` (не удалённые, провайдер WhatsApp) | Номер в режиме QR без подключения: в день переключения сканируется QR, затем отвязывается устройство Pact |
 | Widgets | `usedesk_widget` + `messenger_settings` | Неопубликованный виджет: заголовок, цвета, сторона, язык, подсказка, вложения, z-index, пункты (ссылки http(s); Telegram — если бот из ссылки уже в Relayo). Чего у нас нет (темы, форма перед чатом, обратный звонок, оценка), перечислено в пометках |
 | Custom fields | `ticket_fields` + `ticket_field_options` (с удалёнными — помеченными), `ticket_field_conditions` | Поле в конце списка, в порядке `sort`, `id`; варианты с `usedesk_id`; связанный список — дочернее поле. Родитель и условия показа задаются после переноса всех выбранных полей; непереносимые условия (теги, вложения) пропускаются — поле показывается чаще, это в пометках и в логе (2.13). Удалённые поля — выключенными и скрытыми, «Имя (deleted)» |
+| SLA policies | `sla` + `sla_options` (ключи `sla_option_types`, `sla_priorities`; с удалёнными — помеченными, в конце) | Политика в конце списка, в порядке `sort`, `id`; цели «метрика × приоритет → секунды» (`0` — цели нет; без приоритета, повтор, неизвестные — в пометках); по умолчанию — если в Usedesk она включена и в Relayo своей ещё нет; флажки `use_work_time`, `count_private_comments`, `by_assignee`. `channel_id` (наследие) — в пометках (2.16) |
 | Rules | `triggers` + `trigger_targets`, `trigger_conditions`, `trigger_actions` (с удалёнными — выключенными, «Имя (deleted)», в конце) | Правило в конце списка, в порядке Usedesk (`position`, `id`); включённым — только перенесённое целиком, включённое и не удалённое в Usedesk, иначе выключенным с перечнем неперенесённого в описании (2.12). В истории правила — «Imported from Usedesk (rule #id)» |
 
-Порядок: Groups → Agents → импорт из AD → Telegram и WhatsApp → Email → Widgets → Custom fields → Rules. Кнопка «Import everything» переносит
-всё по порядку (Groups, Agents, Email, Telegram, WhatsApp, Widgets, Custom fields, Rules), «Import all» — всё в одном разделе: переносится то,
+Порядок: Groups → Agents → импорт из AD → Telegram и WhatsApp → Email → Widgets → Custom fields → SLA policies → Rules. Кнопка «Import everything» переносит
+всё по порядку (Groups, Agents, Email, Telegram, WhatsApp, Widgets, Custom fields, SLA policies, Rules), «Import all» — всё в одном разделе: переносится то,
 что ещё не перенесено и без препятствий. Формат `active_json` не задокументирован:
 понимаются массив `{"type", "externalLink"}` и объект «тип → включён»; непонятное — в пометках, остаётся пункт чата.
 Лог (Internal, Seq — `SourceContext = Relayo.Internal.Usedesk.UsedeskImportService`): итог каждого запуска, каждый пропуск с причиной (`Usedesk import {Kind} #{UsedeskId} … skipped: {Reason}`, «Already imported» — Information, остальное — Warning), правила, перенесённые выключенными, с перечнем неперенесённого, поля с пропущенными условиями показа или родителем (`Usedesk import Fields #… imported, not imported: …`), неожиданные ошибки — Error со стеком (токены ботов вырезаются), ошибки подключения к MySQL.

@@ -37,7 +37,7 @@ export function SlaPolicyPage() {
       setCells({})
     } else if (policy.data) {
       form.setFieldsValue(policy.data)
-      setCells(Object.fromEntries(policy.data.targets.map((x) => [cellKey(x.metric, x.priority), formatDuration(x.seconds)])))
+      setCells(Object.fromEntries(policy.data.targets.map((x) => [cellKey(x.metric, x.priority), formatDuration(x.seconds, true)])))
     }
   }, [isNew, policy.data, form])
 

@@ -1,4 +1,4 @@
-import { SlaTimerTag, useNow } from '../inbox/TicketSla'
+import { SLA_TICK_MS, SlaTimerTag } from '../inbox/TicketSla'
 import { App as AntApp, Button, Input, Select, Space, Table, Tag, Tooltip, Typography } from 'antd'
 import { BellOutlined, CaretRightOutlined, PlusOutlined, SearchOutlined } from '@ant-design/icons'
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
@@ -9,7 +9,7 @@ import { clientsApi } from '../api/clients'
 import { PRIORITIES, ticketsApi, type Channel, type TicketFilter, type TicketPriority, type TicketStatus, type TicketSummary } from '../api/tickets'
 import { useAuth } from '../auth/AuthContext'
 import { statusColor } from '../inbox/status'
-import { ChannelIcon } from '../inbox/visuals'
+import { ChannelIcon, useNow } from '../inbox/visuals'
 import { Page, SoonTag } from '../layout/Page'
 import { errorText } from '../settings/errors'
 import { formatDateTime } from '../format'
@@ -53,7 +53,7 @@ export function RequestsPage() {
   const navigate = useNavigate()
   const queryClient = useQueryClient()
   const { user } = useAuth()
-  const now = useNow()
+  const now = useNow(SLA_TICK_MS)
   const [params, setParams] = useSearchParams()
   const [text, setText] = useState(params.get('search') ?? '')
   const [selected, setSelected] = useState<string[]>([])

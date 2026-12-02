@@ -14,7 +14,8 @@ namespace Relayo.Internal.Usedesk;
 /// <paramref name="EmailChannels"/> — перенесённые почтовые каналы: условий по ним в правилах пока нет;
 /// <paramref name="Fields"/> — перенесённые доп. поля (ticket_fields.id);
 /// <paramref name="Tags"/> — теги Relayo по имени (без учёта регистра): их создают до сопоставления (<see cref="UsedeskRuleMapping.TagNames"/>);
-/// <paramref name="FieldTags"/> — теги, которые в Usedesk ставит значение доп. поля (add_tag): имя варианта → поле и вариант.
+/// <paramref name="FieldTags"/> — теги, которые в Usedesk ставит значение доп. поля (add_tag): имя варианта → поле и вариант;
+/// <paramref name="SlaPolicies"/> — перенесённые политики SLA (sla.id).
 /// </summary>
 public sealed record UsedeskRuleLookups(
     IReadOnlyDictionary<int, Guid> Users,
@@ -24,7 +25,8 @@ public sealed record UsedeskRuleLookups(
     IReadOnlyDictionary<int, UsedeskFieldLink>? Fields = null,
     IReadOnlyDictionary<string, Guid>? Tags = null,
     IReadOnlyDictionary<string, UsedeskFieldTag>? FieldTags = null,
-    IReadOnlyDictionary<int, UsedeskChannelRef>? UsedeskChannels = null)
+    IReadOnlyDictionary<int, UsedeskChannelRef>? UsedeskChannels = null,
+    IReadOnlyDictionary<int, UsedeskSlaLink>? SlaPolicies = null)
 {
     public static readonly UsedeskRuleLookups Empty = new(new Dictionary<int, Guid>(), new Dictionary<int, Guid>(),
         new Dictionary<int, string>(), new HashSet<int>());
@@ -348,6 +350,30 @@ public static partial class UsedeskRuleMapping
                 return (new RuleTrigger(idle ? RuleCatalog.NoTicketUpdate : RuleCatalog.TicketAge, minutes), null, null);
             }
 
+            // SLA: «до нарушения меньше N» — за N до срока, «после нарушения больше N» — через N после срока. Обратные
+            // пары («до нарушения больше N», «после нарушения меньше N») Usedesk не планирует вовсе: правило не срабатывало.
+            case "sla_before_next_fail" or "sla_after_last_fail":
+            {
+                var before = e.Target.Trim() == "sla_before_next_fail";
+                var working = condition.StartsWith("sla_working_time_", StringComparison.Ordinal);
+                var direction = condition.Replace("sla_working_time_", "").Replace("sla_calendar_", "");
+                if (!condition.StartsWith("sla_calendar_", StringComparison.Ordinal) && !working)
+                    return (null, null, Unsupported("unknown SLA condition"));
+                if (direction != (before ? "less" : "more"))
+                    return (null, null, Unsupported(before
+                        ? "“more than N before the deadline” never fires in Usedesk"
+                        : "“less than N after the deadline” never fires in Usedesk"));
+                var (minutes, problem) = Interval(e.Value, notes);
+                if (minutes is null)
+                    return (null, null, Unsupported(problem!));
+                if (working)
+                    notes.Add("SLA timer in working time: Relayo counts calendar minutes (the same with office hours around the clock)");
+                notes.Add(before
+                    ? "SLA timer: fires N minutes before any deadline of the ticket (at once if less is left)"
+                    : "SLA timer: fires N minutes after a missed deadline, if it is still not met");
+                return (new RuleTrigger(before ? RuleCatalog.SlaDueSoon : RuleCatalog.SlaBreached, minutes), null, null);
+            }
+
             default:
                 return (null, null, Unsupported(EventProblem(e.Target.Trim(), condition)));
         }
@@ -365,7 +391,6 @@ public static partial class UsedeskRuleMapping
         "published_at" or "last_updated_at" => "only “more than N” timers are supported",
         "last_client_commented_at" or "last_user_commented_at" => "only “more than N” timers are supported",
         "message_from_client" or "message_from_agent" => "time conditions of events are not in Relayo yet",
-        _ when target.StartsWith("sla", StringComparison.Ordinal) => "SLA is not in Relayo",
         _ when target.Contains("reminder", StringComparison.Ordinal) => "Relayo has no event for the time left before a reminder",
         _ => "Relayo has no such event",
     };
@@ -381,7 +406,7 @@ public static partial class UsedeskRuleMapping
         // ничего не проверяет и пропускается. «0» — значение («без группы», «никому не назначен»). Флаги «да / нет»
         // и текст сообщения сюда не относятся.
         if (IsAny(c.Value) && op is not ("yes" or "no")
-            && (target is "status" or "assignee" or "group" or "channel" or "ticket_priority" or "tag"
+            && (target is "status" or "assignee" or "group" or "channel" or "ticket_priority" or "tag" or "sla_policy"
                 || target.StartsWith(FieldPrefix, StringComparison.Ordinal)))
         {
             notes.Add($"Condition “{target} {op}” has no value: Usedesk treats it as always met, it is not imported");
@@ -541,6 +566,11 @@ public static partial class UsedeskRuleMapping
                 notes.Add("“Last message from”: the last message the client sees; internal notes are not counted");
                 return (new RuleCondition("last_message_from", op == "not_equals" ? "neq" : "eq", author), null);
             }
+            case "sla_policy" when equality is not null:
+            {
+                var (policy, problem) = SlaPolicy(c.Value, lookups, notes);
+                return policy is null ? (null, Unsupported(problem!)) : (new RuleCondition("sla_policy", equality, policy), null);
+            }
             // «Есть напоминание»: да / нет — в condition (yes / no), а иногда в value. Сколько осталось до напоминания
             // (reminder_calendar_*, reminder_working_time_*) — нет.
             case "reminder" or "ticket_reminder":
@@ -577,7 +607,7 @@ public static partial class UsedeskRuleMapping
     private static string ConditionProblem(string target) => target switch
     {
         _ when target.StartsWith("ticket_field", StringComparison.Ordinal) => "custom fields are not in Relayo yet",
-        "sla_policy" => "SLA is not in Relayo",
+        "sla_before_next_fail" or "sla_after_last_fail" => "Relayo has no conditions on the time left to an SLA deadline",
         "assignee_online_status" or "agents_online_status" => "agent online status is not in Relayo yet",
         "attach" => "Relayo cannot check attachments in rules yet",
         "subject" or "client_name" or "client_email" => "Relayo has no such condition yet",
@@ -669,6 +699,11 @@ public static partial class UsedeskRuleMapping
             }
             case "reminders_clear":
                 return (new RuleAction("clear_reminder"), null);
+            case "update_sla_policy":
+            {
+                var (policy, problem) = SlaPolicy(SlaPolicyValue(a.Value), lookups, notes);
+                return policy is null ? (null, Unsupported(problem!)) : (new RuleAction("set_sla_policy", policy), null);
+            }
             default:
                 return (null, Unsupported(ActionProblem(type)));
         }
@@ -679,10 +714,40 @@ public static partial class UsedeskRuleMapping
         _ when type.StartsWith("ticket_field", StringComparison.Ordinal) => "custom fields are not in Relayo yet",
         "assign_free_agent" or "assign_next_agent" => "Relayo distributes only among agents who are online",
         "user_message" => "notifications to agents are not in Relayo yet",
-        "update_sla_policy" => "SLA is not in Relayo",
         "update_type" or "update_company" => "Relayo has no such action",
         _ => "Relayo has no such action",
     };
+
+    /// <summary>
+    /// Значение update_sla_policy: на проде — id политики («8»), в коде Usedesk — JSON {"sla_policy_id": 8, "sla_slot_id": …}.
+    /// </summary>
+    internal static string? SlaPolicyValue(string? value)
+    {
+        var v = value?.Trim();
+        if (v is null || !v.StartsWith('{'))
+            return v;
+        try
+        {
+            using var doc = JsonDocument.Parse(v);
+            return doc.RootElement.TryGetProperty("sla_policy_id", out var id) ? id.ToString() : null;
+        }
+        catch (JsonException)
+        {
+            return null;
+        }
+    }
+
+    /// <summary>Политика SLA Usedesk (sla.id) → id в Relayo; выключенная или удалённая — с оговоркой.</summary>
+    internal static (string? Policy, string? Problem) SlaPolicy(string? value, UsedeskRuleLookups lookups, List<string> notes)
+    {
+        if (!TryInt(value, out var id))
+            return (null, $"unknown SLA policy “{Short(value)}”");
+        if (lookups.SlaPolicies?.TryGetValue(id, out var policy) != true)
+            return (null, $"SLA policy #{id} is not imported yet (import SLA policies first)");
+        if (!policy!.Active)
+            notes.Add($"SLA policy “{policy.Name}” is disabled or deleted: tickets do not get it");
+        return (policy.Id.ToString(), null);
+    }
 
     /// <summary>Статус Usedesk (ticket_statuses.id) → наш; несколько статусов Usedesk сходятся в один — с оговоркой.</summary>
     internal static (TicketStatus? Status, string? Problem) Status(string? value, List<string> notes)

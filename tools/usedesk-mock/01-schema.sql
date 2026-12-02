@@ -528,3 +528,46 @@ CREATE TABLE `ticket_field_conditions` (
   PRIMARY KEY (`id`),
   KEY `ticket_field_id` (`ticket_field_id`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- SLA. Столбцы — по разбору в docs/usedesk-migration.md (2.16) и usedesk-sla.md; типы приближённые.
+CREATE TABLE `sla_option_types` (
+  `id` int unsigned NOT NULL AUTO_INCREMENT,
+  `key` varchar(255) COLLATE utf8mb4_unicode_ci NOT NULL,
+  PRIMARY KEY (`id`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE `sla_priorities` (
+  `id` int unsigned NOT NULL AUTO_INCREMENT,
+  `key` varchar(255) COLLATE utf8mb4_unicode_ci NOT NULL,
+  PRIMARY KEY (`id`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE `sla` (
+  `id` int unsigned NOT NULL AUTO_INCREMENT,
+  `company_id` int unsigned NOT NULL,
+  `channel_id` int unsigned DEFAULT NULL,
+  `use_work_time` tinyint(1) DEFAULT '0',
+  `is_filled` tinyint(1) DEFAULT '0',
+  `count_private_comments` tinyint(1) DEFAULT '0',
+  `name` varchar(255) COLLATE utf8mb4_unicode_ci NOT NULL,
+  `default` tinyint(1) NOT NULL DEFAULT '0',
+  `enabled` tinyint(1) NOT NULL DEFAULT '1',
+  `by_assignee` tinyint(1) NOT NULL DEFAULT '0',
+  `sort` int DEFAULT NULL,
+  `deleted` tinyint(1) NOT NULL DEFAULT '0',
+  `deleted_at` timestamp NULL DEFAULT NULL,
+  `created_at` timestamp NULL DEFAULT NULL,
+  `updated_at` timestamp NULL DEFAULT NULL,
+  PRIMARY KEY (`id`),
+  KEY `company_id_default_enabled_deleted` (`company_id`,`default`,`enabled`,`deleted`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE `sla_options` (
+  `id` int unsigned NOT NULL AUTO_INCREMENT,
+  `sla_id` int unsigned NOT NULL,
+  `sla_option_type_id` int unsigned NOT NULL,
+  `priority_id` int unsigned DEFAULT NULL,
+  `value` int NOT NULL,
+  PRIMARY KEY (`id`),
+  KEY `sla_id` (`sla_id`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;

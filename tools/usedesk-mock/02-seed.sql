@@ -155,3 +155,43 @@ INSERT INTO trigger_targets (trigger_id, `boolean`, target, `condition`, value, 
 INSERT INTO trigger_actions (trigger_id, action, value, post_body) VALUES
   (311, 'post_query', '{"url":"https://script.google.com/macros/s/fake-script-id/exec","data":{"Ссылка на обращение":"https://secure.usedesk.ru/tickets/{{ticket_id}}","ФИО оператора":"{{user_name}}"}}', NULL),
   (312, 'post_query', '{"url":"https://usedesk.example/uapi/update_ticket","data":{"api_token":"fake-token","ticket_id":"{{ticket_id}}","priority":"high"},"headers":["Content-Type: application/json"]}', NULL);
+
+-- SLA (2.16). Справочники — как на проде. Политики: 1 — по умолчанию; 2 — «VIP» в рабочем времени, с каналом
+-- (наследие), целью без приоритета и повтором цели; 3 — выключена; 4 — удалена; 5 — чужой компании.
+INSERT INTO sla_option_types (id, `key`) VALUES (1, 'first_reply_time'), (2, 'next_reply_time'), (3, 'close_time');
+INSERT INTO sla_priorities (id, `key`) VALUES (1, 'low'), (2, 'medium'), (3, 'urgent'), (4, 'extreme');
+INSERT INTO sla (id, company_id, channel_id, use_work_time, is_filled, count_private_comments, name, `default`, enabled, by_assignee, sort, deleted) VALUES
+  (1, 7, NULL, 0, 1, 0, 'Стандарт', 1, 1, 0, 1, 0),
+  (2, 7, 11, 1, 1, 1, 'VIP', 0, 1, 1, 2, 0),
+  (3, 7, NULL, 0, 0, 0, 'Черновик', 0, 0, 0, 3, 0),
+  (4, 7, NULL, 0, 1, 0, 'Старая', 0, 1, 0, 0, 1),
+  (5, 8, NULL, 0, 1, 0, 'Чужая', 1, 1, 0, 1, 0);
+INSERT INTO sla_options (sla_id, sla_option_type_id, priority_id, value) VALUES
+  (1, 1, 1, 1200), (1, 1, 2, 600), (1, 1, 3, 420), (1, 1, 4, 180),
+  (1, 2, 1, 600), (1, 2, 2, 300), (1, 2, 3, 180), (1, 2, 4, 0),
+  (1, 3, 2, 86400),
+  (2, 1, 2, 60), (2, 1, 2, 120), (2, 2, 2, 180), (2, 3, NULL, 3600),
+  (4, 1, 2, 900),
+  (5, 1, 2, 60);
+
+-- Правила с SLA: 313 — ставит политику VIP (id числом, как на проде), если ещё не она; 314 — за 10 минут до срока
+-- (в рабочем времени); 315 — через час после нарушения, только у VIP, ставит политику из JSON (как в коде Usedesk);
+-- 316 — «до нарушения больше N» (Usedesk такое не планирует) — выключенным.
+INSERT INTO triggers (id, company_id, name, description, enabled, manual_starting, position, use_word_forms, ignore_html, is_time_based, deleted) VALUES
+  (313, 7, 'VIP — своя политика', NULL, 1, 0, 10, 0, 1, 0, 0),
+  (314, 7, 'Скоро нарушение SLA', NULL, 1, 0, 11, 0, 1, 1, 0),
+  (315, 7, 'SLA VIP нарушен', NULL, 1, 0, 12, 0, 1, 1, 0),
+  (316, 7, 'SLA — неверная пара', NULL, 1, 0, 13, 0, 1, 1, 0);
+INSERT INTO trigger_targets (trigger_id, `boolean`, target, `condition`, value, new_value) VALUES
+  (313, 'and', 'message_from_client', NULL, NULL, NULL),
+  (314, 'and', 'sla_before_next_fail', 'sla_working_time_less', '10м', NULL),
+  (315, 'and', 'sla_after_last_fail', 'sla_calendar_more', '1ч', NULL),
+  (316, 'and', 'sla_before_next_fail', 'sla_calendar_more', '10м', NULL);
+INSERT INTO trigger_conditions (trigger_id, `boolean`, target, target_subtype, `condition`, value) VALUES
+  (313, 'and', 'sla_policy', NULL, 'not_equals', '2'),
+  (315, 'and', 'sla_policy', NULL, 'equals', '2');
+INSERT INTO trigger_actions (trigger_id, action, value, post_body) VALUES
+  (313, 'update_sla_policy', '2', NULL),
+  (314, 'create_private_comment', 'Скоро нарушение SLA', NULL),
+  (315, 'update_sla_policy', '{"sla_policy_id":1,"sla_slot_id":null}', NULL),
+  (316, 'create_private_comment', 'Не сработает', NULL);

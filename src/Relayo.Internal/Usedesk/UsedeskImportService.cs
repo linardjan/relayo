@@ -30,6 +30,7 @@ public enum UsedeskImportKind
     Groups,
     Rules,
     Fields,
+    Sla,
 }
 
 /// <summary>
@@ -48,7 +49,8 @@ public sealed record UsedeskPreview(
     IReadOnlyList<string> Warnings,
     IReadOnlyList<UsedeskPreviewRow> Groups,
     IReadOnlyList<UsedeskPreviewRow> Rules,
-    IReadOnlyList<UsedeskPreviewRow> Fields);
+    IReadOnlyList<UsedeskPreviewRow> Fields,
+    IReadOnlyList<UsedeskPreviewRow> Sla);
 
 /// <param name="SiteId">Сайт для каналов и виджетов (клиенты, которые туда пишут, относятся к нему). Для групп и пользователей не нужен.</param>
 public sealed record UsedeskImportRequest(UsedeskImportKind Kind, IReadOnlyList<int> Ids, Guid? SiteId,
@@ -61,7 +63,7 @@ public sealed record UsedeskImportResult(int Imported, IReadOnlyList<UsedeskImpo
 
 /// <summary>
 /// Временный импорт настроек из Usedesk (docs/usedesk-migration.md): группы, пользователи, почтовые каналы, Telegram-боты,
-/// номера WhatsApp, виджеты и правила. Создаёт их тем же кодом, что админка; повторный импорт ничего не дублирует
+/// номера WhatsApp, виджеты, доп. поля, политики SLA и правила. Создаёт их тем же кодом, что админка; повторный импорт ничего не дублирует
 /// (usedesk_id у пользователей, групп и правил, usedesk_channel_id у каналов).
 /// </summary>
 /// <summary>Текст для логов импорта: без токенов Telegram-ботов (123456:AA…), которые бывают в адресах и ошибках Bot API.</summary>
@@ -84,6 +86,7 @@ public sealed class UsedeskImportService(
     RuleService rules,
     TicketFieldService fields,
     Relayo.Core.Tags.TagService tags,
+    Relayo.Core.Sla.SlaService sla,
     TimeProvider time,
     ILogger<UsedeskImportService> logger)
 {
@@ -146,6 +149,8 @@ public sealed class UsedeskImportService(
             warnings.Add("Rule tables (triggers, trigger_targets, trigger_conditions, trigger_actions) were not found: rules are not imported");
         if (data.Fields is null)
             warnings.Add("Ticket field tables (ticket_fields, ticket_field_options, ticket_field_conditions) were not found: fields are not imported");
+        if (data.Sla is null)
+            warnings.Add("SLA tables (sla, sla_options, sla_option_types, sla_priorities) were not found: SLA policies are not imported");
 
         var users = await db.Users.AsNoTracking().Where(u => u.UsedeskId != null).ToDictionaryAsync(u => u.UsedeskId!.Value, u => u.Id, ct);
         var emails = await Linked(db.EmailChannels.Select(c => new { c.UsedeskChannelId, c.Id }).ToListAsync(ct), x => x.UsedeskChannelId, x => x.Id);
@@ -277,9 +282,11 @@ public sealed class UsedeskImportService(
 
         // Правила — по уже перенесённому: сотрудники, группы, каналы и поля, на которые они ссылаются, должны быть в Relayo.
         var fieldLinks = await FieldLinksAsync(ct);
+        var slaLinks = await SlaLinksAsync(ct);
         var lookups = RuleLookups(users, linkedGroups, emails, bots, numbers, widgets, fieldLinks) with
         {
             UsedeskChannels = ChannelRefs(data.Channels),
+            SlaPolicies = slaLinks,
         };
         // Теги правил импорт создаёт сам: в предпросмотре недостающие — как будто уже есть.
         var tagIds = (await db.Tags.AsNoTracking().Select(x => new { x.Name, x.Id }).ToListAsync(ct))
@@ -326,7 +333,20 @@ public sealed class UsedeskImportService(
                 mapping.Problem, notes);
         }).ToList();
 
-        return new UsedeskPreview(userRows, emailRows, telegramRows, whatsAppRows, widgetRows, warnings, groupRows, ruleRows, fieldRows);
+        var slaRows = (data.Sla ?? []).Select(x =>
+        {
+            var mapping = UsedeskSlaMapping.Policy(x);
+            var details = string.Join(" · ", new[]
+            {
+                Count(mapping.Input.Targets?.Count ?? 0, "target"), mapping.Input.IsDefault ? "default" : null,
+                x.UseWorkTime ? "office hours" : null, x.Enabled || x.Deleted ? null : "disabled in Usedesk",
+            }.Where(d => d is not null));
+            return new UsedeskPreviewRow(x.Id, mapping.Input.Name, details, x.Deleted,
+                slaLinks.TryGetValue(x.Id, out var link) ? link.Id : null, null, mapping.Notes);
+        }).ToList();
+
+        return new UsedeskPreview(userRows, emailRows, telegramRows, whatsAppRows, widgetRows, warnings, groupRows, ruleRows, fieldRows,
+            slaRows);
     }
 
     /// <param name="userId">Кто переносит: он записывается в историю перенесённых правил.</param>
@@ -334,7 +354,8 @@ public sealed class UsedeskImportService(
     {
         if (request.Ids is not { Count: > 0 })
             throw new DomainException(ErrorCodes.InvalidInput, "Select what to import");
-        if (request.Kind is not (UsedeskImportKind.Users or UsedeskImportKind.Groups or UsedeskImportKind.Rules or UsedeskImportKind.Fields)
+        if (request.Kind is not (UsedeskImportKind.Users or UsedeskImportKind.Groups or UsedeskImportKind.Rules or UsedeskImportKind.Fields
+                or UsedeskImportKind.Sla)
             && request.SiteId is null)
             throw new DomainException(ErrorCodes.InvalidInput, "Choose the site for the imported channels");
         var data = await ReadAsync(ct);
@@ -517,6 +538,15 @@ public sealed class UsedeskImportService(
                     await LinkFieldAsync(f, id, lookups, ct);
                 break;
             }
+            case UsedeskImportKind.Sla:
+            {
+                if (data.Sla is null)
+                    throw new DomainException(ErrorCodes.InvalidInput, "SLA tables were not found in the Usedesk database");
+                // В порядке Usedesk: каждая следующая встаёт в конец списка политик Relayo.
+                foreach (var x in data.Sla.Where(x => ids.Contains(x.Id)))
+                    await Run(x.Id, x.Name, () => sla.ImportAsync(UsedeskSlaMapping.Policy(x).Input, x.Id, x.Deleted, ct));
+                break;
+            }
             default:
                 throw new DomainException(ErrorCodes.InvalidInput, "Unknown import section");
         }
@@ -674,8 +704,16 @@ public sealed class UsedeskImportService(
         var bots = await Linked(db.TelegramBots.Select(c => new { c.UsedeskChannelId, c.Id }).ToListAsync(ct), x => x.UsedeskChannelId, x => x.Id);
         var numbers = await Linked(db.WhatsAppChannels.Select(c => new { c.UsedeskChannelId, c.Id }).ToListAsync(ct), x => x.UsedeskChannelId, x => x.Id);
         var widgets = await Linked(db.Widgets.Select(c => new { c.UsedeskChannelId, c.Id }).ToListAsync(ct), x => x.UsedeskChannelId, x => x.Id);
-        return RuleLookups(users, groups, emails, bots, numbers, widgets, await FieldLinksAsync(ct));
+        return RuleLookups(users, groups, emails, bots, numbers, widgets, await FieldLinksAsync(ct)) with
+        {
+            SlaPolicies = await SlaLinksAsync(ct),
+        };
     }
+
+    /// <summary>Перенесённые политики SLA (sla.id → политика Relayo): на них ссылаются правила.</summary>
+    private async Task<Dictionary<int, UsedeskSlaLink>> SlaLinksAsync(CancellationToken ct) =>
+        (await db.SlaPolicies.AsNoTracking().Where(p => p.UsedeskId != null).ToListAsync(ct))
+        .ToDictionary(p => p.UsedeskId!.Value, p => new UsedeskSlaLink(p.Id, p.Name, p.IsActive));
 
     /// <summary>Канал Usedesk → ключ канала в условиях правил (как его задаёт админка: widget:id, telegram:id, whatsapp:id).</summary>
     private static UsedeskRuleLookups RuleLookups(Dictionary<int, Guid> users, Dictionary<int, Guid> groups,

@@ -1578,16 +1578,30 @@ body,
   margin-bottom: 16px;
 }
 
-.request-sla.ant-btn {
+/* Плашка SLA в шапке запроса — тёмная, как кнопка «SLA» в Usedesk; полоска слева — состояние ближайшего срока. */
+.request-sla {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 32px;
+  padding: 0 12px;
+  border-radius: 6px;
+  border-left: 4px solid transparent;
   background: #2e343f;
   color: #fff;
-  border-color: #2e343f;
+  white-space: nowrap;
+  cursor: default;
 }
 
-.request-sla.ant-btn:disabled {
+.request-sla:not(.request-sla-ok):not(.request-sla-soon):not(.request-sla-overdue):not(.request-sla-paused) {
   background: #5b616b;
   color: #e6e6e6;
 }
+
+.request-sla-ok { border-left-color: #52c41a; }
+.request-sla-soon { border-left-color: #faad14; }
+.request-sla-overdue { border-left-color: #ff4d4f; background: #5c2328; }
+.request-sla-paused { border-left-color: #bfbfbf; }
 
 .request-titlebar {
   display: flex;
@@ -1616,6 +1630,7 @@ body,
 }
 
 .status-select.status-New.ant-select { background: #30a5d2; }
+.status-select.status-Opened.ant-select { background: #13a8a8; }
 .status-select.status-InProgress.ant-select { background: #e5a33d; }
 .status-select.status-WaitingClient.ant-select { background: #8e6bd1; }
 .status-select.status-Closed.ant-select { background: #8c8c8c; }
@@ -1892,4 +1907,149 @@ body,
 /* Группа, удалённая в Usedesk: перенесена для истории */
 .group-deleted {
   color: #a1a8b0;
+}
+
+/* SLA тикета (карточка в Inbox и подсказка плашки на странице запроса): политика и сроки по метрикам. */
+.ticket-sla {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 0;
+}
+
+.ticket-sla-policy {
+  flex-basis: 100%;
+  color: rgba(0, 0, 0, 0.88);
+}
+
+.ticket-sla-empty {
+  color: #8c8c8c;
+}
+
+/* Настройки → SLA: описание, политика по умолчанию и остальные строками (перетаскиваются за ручку). */
+.sla-description.ant-typography {
+  max-width: 900px;
+  margin-bottom: 24px;
+}
+
+.sla-policy-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  max-width: 700px;
+  min-height: 44px;
+  padding: 6px 12px;
+  margin-bottom: 6px;
+  background: #fafafa;
+  border: 1px solid #e8e8e8;
+  border-radius: 4px;
+}
+
+.sla-policy-row[draggable='true'] {
+  cursor: grab;
+}
+
+.sla-policy-row[draggable='true']:hover {
+  border-color: #d0d0d0;
+  background: #f5f5f5;
+}
+
+.sla-policy-handle {
+  width: 14px;
+  color: #bfbfbf;
+}
+
+.sla-policy-name {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* Политика: флажки в столбик, таблица «метрика × приоритет» (первый столбец — название и пояснение метрики). */
+.sla-checks {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin: 8px 0 24px;
+}
+
+.sla-matrix {
+  display: grid;
+  grid-template-columns: minmax(220px, 2fr) repeat(4, minmax(110px, 1fr));
+  gap: 12px 16px;
+  align-items: center;
+  max-width: 1100px;
+  padding: 16px 0;
+  border-top: 1px solid #eee;
+}
+
+.sla-matrix > .ant-typography,
+.sla-metric > .ant-typography {
+  margin: 0 !important;
+}
+
+.sla-matrix > h4.ant-typography {
+  font-size: 14px;
+  text-align: center;
+}
+
+.sla-metric {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.sla-metric > h4.ant-typography {
+  font-size: 15px;
+}
+
+.sla-metric > .ant-typography-secondary {
+  font-size: 12px;
+  line-height: 1.4;
+}
+
+.sla-time.ant-input {
+  text-align: center;
+}
+
+.sla-time-help.ant-typography {
+  margin-bottom: 16px;
+}
+
+/* Время работы офиса: часовой пояс, затем по строке на день — «день + начало», конец, «перерыв + начало», конец. */
+.office-hours {
+  display: grid;
+  gap: 12px;
+  max-width: 760px;
+}
+
+.office-hours-label {
+  font-weight: 500;
+}
+
+.office-hours > .ant-select {
+  max-width: 360px;
+}
+
+.office-day {
+  display: grid;
+  grid-template-columns: 2fr 1fr 2fr 1fr;
+  gap: 12px;
+  align-items: center;
+  padding: 8px 0;
+  border-top: 1px solid #f0f0f0;
+}
+
+.office-day > div {
+  display: grid;
+  grid-template-columns: 1fr 90px;
+  gap: 12px;
+  align-items: center;
+}
+
+.office-day .ant-input {
+  width: 90px;
+  text-align: center;
 }
