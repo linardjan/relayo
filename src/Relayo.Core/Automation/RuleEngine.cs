@@ -23,7 +23,8 @@ public sealed record AutomatedMessage(
     OperatorMessageView Operator,
     WidgetRecipients? Recipients,
     TelegramDelivery? Telegram,
-    WhatsAppDelivery? WhatsApp = null);
+    WhatsAppDelivery? WhatsApp = null,
+    Channels.OutgoingEmail? Email = null);
 
 /// <summary>
 /// Таймер правила: проверить правило через Minutes. «Не ответил» — после сообщения MessageId; «тикет не менялся»
@@ -74,6 +75,7 @@ public sealed class RuleEngine(
     Company.CompanySettingsService company,
     Tags.TagService tags,
     Sla.SlaTracker sla,
+    Channels.EmailReplyService emailReplies,
     TimeProvider time,
     ILogger<RuleEngine> logger)
 {
@@ -297,14 +299,28 @@ public sealed class RuleEngine(
                         skipped.Add($"send_message: limit of {MaxAutoRepliesInARow} auto-replies in a row without a client message");
                         break;
                     }
+                    // Письмо автоответчика или рассылки: автоответ на него зациклил бы два автоответчика.
+                    if (await LastClientEmailIsAutomaticAsync(ticket, ct))
+                    {
+                        skipped.Add("send_message: the client's email was sent automatically (autoresponder, mailing)");
+                        break;
+                    }
                     var text = RuleMatcher.Render(action.Value ?? string.Empty, await VariablesAsync(run, ct));
                     if (text.Length == 0)
                     {
                         skipped.Add("send_message: empty text");
                         break;
                     }
-                    run.Messages.Add(await SendAsync(ticket, run.Context.ChatId, text, now, ct));
-                    done.Add("send_message");
+                    try
+                    {
+                        run.Messages.Add(await SendAsync(ticket, run.Context.ChatId, text, now, ct));
+                        done.Add("send_message");
+                    }
+                    catch (DomainException ex)
+                    {
+                        // Например, ящик почтового тикета выключен.
+                        skipped.Add($"send_message: {ex.Message}");
+                    }
                     break;
 
                 case "set_status" when Enum.TryParse<TicketStatus>(action.Value, out var status):
@@ -672,11 +688,15 @@ public sealed class RuleEngine(
     {
         var chat = ticket.Chats.FirstOrDefault(c => c.Id == chatId) ?? ticket.Chats.MaxBy(c => c.LastMessageAt)!;
         var route = await tickets.ReplyRouteAsync(chat.Id, ct);
-        // Кнопки ({{button:…}}, как в Usedesk) — отдельно от текста.
+        var mailbox = route.Channel == Channel.Email ? await emailReplies.ReplyChannelAsync(ticket.Id, ct) : null;
+        // Кнопки ({{button:…}}, как в Usedesk) — отдельно от текста. В письме кнопок нет: пункты — списком под текстом.
         var (body, buttons) = ChatButtons.Extract(text);
         var message = Message.FromAutomation(chat, body, route.Channel, now, buttons);
         db.Messages.Add(message);
         chat.OnMessage(now);
+        var email = mailbox is null
+            ? null
+            : await emailReplies.ComposeAsync(mailbox, ticket, message.Id, ChatButtons.AsText(body, buttons), null, [], ct);
         await db.SaveChangesAsync(ct);
 
         return new AutomatedMessage(
@@ -686,7 +706,18 @@ public sealed class RuleEngine(
             await widgets.GetRecipientsAsync(chat, ct),
             route.Telegram is { } t ? new TelegramDelivery(t.BotId, t.ChatId, null, body, Buttons: buttons) : null,
             // В WhatsApp кнопок нет: пункты меню — списком под текстом.
-            route.WhatsApp is { } w ? new WhatsAppDelivery(w.ChannelId, w.ChatJid, null, ChatButtons.AsText(body, buttons)) : null);
+            route.WhatsApp is { } w ? new WhatsAppDelivery(w.ChannelId, w.ChatJid, null, ChatButtons.AsText(body, buttons)) : null,
+            email);
+    }
+
+    /// <summary>Последнее сообщение клиента в тикете — письмо автоответчика или рассылки (<c>mail-auto:</c>).</summary>
+    private async Task<bool> LastClientEmailIsAutomaticAsync(Ticket ticket, CancellationToken ct)
+    {
+        var chatIds = ticket.Chats.Select(c => c.Id).ToList();
+        var last = await db.Messages.AsNoTracking()
+            .Where(m => chatIds.Contains(m.ChatId) && m.Author == MessageAuthor.Client)
+            .OrderByDescending(m => m.CreatedAt).Select(m => m.ClientMessageId).FirstOrDefaultAsync(ct);
+        return last is not null && last.StartsWith(Channels.EmailConversationService.AutomaticPrefix, StringComparison.Ordinal);
     }
 
     /// <summary>Внутренняя заметка правила: в чате, куда писал клиент, без автора-сотрудника, клиенту не видна.</summary>

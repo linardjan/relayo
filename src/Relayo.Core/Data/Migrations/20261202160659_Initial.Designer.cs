@@ -13,7 +13,7 @@ using Relayo.Core.Data;
 namespace Relayo.Core.Data.Migrations
 {
     [DbContext(typeof(RelayoDbContext))]
-    [Migration("20261201120943_Initial")]
+    [Migration("20261202160659_Initial")]
     partial class Initial
     {
         /// <inheritdoc />
@@ -339,6 +339,14 @@ namespace Relayo.Core.Data.Migrations
                         .HasColumnType("bit")
                         .HasColumnName("forward_creates_ticket");
 
+                    b.Property<long?>("ImapLastUid")
+                        .HasColumnType("bigint")
+                        .HasColumnName("imap_last_uid");
+
+                    b.Property<long?>("ImapUidValidity")
+                        .HasColumnType("bigint")
+                        .HasColumnName("imap_uid_validity");
+
                     b.Property<bool>("IsEnabled")
                         .HasColumnType("bit")
                         .HasColumnName("is_enabled");
@@ -355,6 +363,15 @@ namespace Relayo.Core.Data.Migrations
                     b.Property<bool?>("LastCheckOk")
                         .HasColumnType("bit")
                         .HasColumnName("last_check_ok");
+
+                    b.Property<DateTimeOffset?>("LastPollAt")
+                        .HasColumnType("datetimeoffset")
+                        .HasColumnName("last_poll_at");
+
+                    b.Property<string>("LastPollError")
+                        .HasMaxLength(1000)
+                        .HasColumnType("nvarchar(1000)")
+                        .HasColumnName("last_poll_error");
 
                     b.Property<string>("Name")
                         .IsRequired()
@@ -464,6 +481,102 @@ namespace Relayo.Core.Data.Migrations
                         .HasFilter("usedesk_channel_id IS NOT NULL");
 
                     b.ToTable("email_channels", (string)null);
+                });
+
+            modelBuilder.Entity("Relayo.Core.Channels.EmailMessage", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uniqueidentifier")
+                        .HasColumnName("id");
+
+                    b.Property<string>("Cc")
+                        .HasMaxLength(4000)
+                        .HasColumnType("nvarchar(4000)")
+                        .HasColumnName("cc");
+
+                    b.Property<Guid>("ChannelId")
+                        .HasColumnType("uniqueidentifier")
+                        .HasColumnName("channel_id");
+
+                    b.Property<DateTimeOffset>("CreatedAt")
+                        .HasColumnType("datetimeoffset")
+                        .HasColumnName("created_at");
+
+                    b.Property<string>("Direction")
+                        .IsRequired()
+                        .HasMaxLength(16)
+                        .HasColumnType("nvarchar(16)")
+                        .HasColumnName("direction");
+
+                    b.Property<string>("From")
+                        .IsRequired()
+                        .HasMaxLength(4000)
+                        .HasColumnType("nvarchar(4000)")
+                        .HasColumnName("from");
+
+                    b.Property<string>("HeaderHash")
+                        .IsRequired()
+                        .HasMaxLength(64)
+                        .HasColumnType("nchar(64)")
+                        .HasColumnName("header_hash")
+                        .IsFixedLength()
+                        .UseCollation("Latin1_General_100_BIN2");
+
+                    b.Property<string>("HeaderMessageId")
+                        .IsRequired()
+                        .HasMaxLength(998)
+                        .HasColumnType("nvarchar(998)")
+                        .HasColumnName("header_message_id");
+
+                    b.Property<string>("Html")
+                        .HasColumnType("nvarchar(max)")
+                        .HasColumnName("html");
+
+                    b.Property<string>("InReplyTo")
+                        .HasMaxLength(998)
+                        .HasColumnType("nvarchar(998)")
+                        .HasColumnName("in_reply_to");
+
+                    b.Property<Guid?>("MessageId")
+                        .HasColumnType("uniqueidentifier")
+                        .HasColumnName("message_id");
+
+                    b.Property<string>("References")
+                        .HasColumnType("nvarchar(max)")
+                        .HasColumnName("references");
+
+                    b.Property<string>("Subject")
+                        .HasMaxLength(998)
+                        .HasColumnType("nvarchar(998)")
+                        .HasColumnName("subject");
+
+                    b.Property<Guid>("TicketId")
+                        .HasColumnType("uniqueidentifier")
+                        .HasColumnName("ticket_id");
+
+                    b.Property<string>("To")
+                        .HasMaxLength(4000)
+                        .HasColumnType("nvarchar(4000)")
+                        .HasColumnName("to");
+
+                    b.HasKey("Id")
+                        .HasName("pk_email_messages");
+
+                    b.HasIndex("HeaderHash")
+                        .HasDatabaseName("ix_email_messages_header_hash");
+
+                    b.HasIndex("MessageId")
+                        .HasDatabaseName("ix_email_messages_message_id");
+
+                    b.HasIndex("TicketId")
+                        .HasDatabaseName("ix_email_messages_ticket_id");
+
+                    b.HasIndex("ChannelId", "HeaderHash")
+                        .IsUnique()
+                        .HasDatabaseName("ix_email_messages_channel_id_header_hash");
+
+                    b.ToTable("email_messages", (string)null);
                 });
 
             modelBuilder.Entity("Relayo.Core.Channels.TelegramBot", b =>
@@ -669,6 +782,10 @@ namespace Relayo.Core.Data.Migrations
                         .HasColumnName("avatar_key")
                         .UseCollation("Latin1_General_100_BIN2");
 
+                    b.Property<Guid?>("CompanyId")
+                        .HasColumnType("uniqueidentifier")
+                        .HasColumnName("company_id");
+
                     b.Property<DateTimeOffset>("CreatedAt")
                         .HasColumnType("datetimeoffset")
                         .HasColumnName("created_at");
@@ -722,6 +839,9 @@ namespace Relayo.Core.Data.Migrations
                     b.HasKey("Id")
                         .HasName("pk_clients");
 
+                    b.HasIndex("CompanyId")
+                        .HasDatabaseName("ix_clients_company_id");
+
                     b.HasIndex("SiteId", "ExternalClientId")
                         .IsUnique()
                         .HasDatabaseName("ix_clients_site_id_external_client_id")
@@ -733,6 +853,85 @@ namespace Relayo.Core.Data.Migrations
                         .HasFilter("usedesk_id IS NOT NULL");
 
                     b.ToTable("clients", (string)null);
+                });
+
+            modelBuilder.Entity("Relayo.Core.Clients.ClientCompany", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uniqueidentifier")
+                        .HasColumnName("id");
+
+                    b.Property<string>("Address")
+                        .HasMaxLength(255)
+                        .HasColumnType("nvarchar(255)")
+                        .HasColumnName("address");
+
+                    b.Property<string>("AvatarKey")
+                        .HasMaxLength(200)
+                        .HasColumnType("nvarchar(200)")
+                        .HasColumnName("avatar_key")
+                        .UseCollation("Latin1_General_100_BIN2");
+
+                    b.Property<string>("City")
+                        .HasMaxLength(255)
+                        .HasColumnType("nvarchar(255)")
+                        .HasColumnName("city");
+
+                    b.Property<string>("Country")
+                        .HasMaxLength(255)
+                        .HasColumnType("nvarchar(255)")
+                        .HasColumnName("country");
+
+                    b.Property<DateTimeOffset>("CreatedAt")
+                        .HasColumnType("datetimeoffset")
+                        .HasColumnName("created_at");
+
+                    b.Property<string>("Domains")
+                        .IsRequired()
+                        .HasColumnType("nvarchar(max)")
+                        .HasColumnName("domains");
+
+                    b.Property<bool>("IsVip")
+                        .HasColumnType("bit")
+                        .HasColumnName("is_vip");
+
+                    b.Property<string>("Name")
+                        .IsRequired()
+                        .HasMaxLength(255)
+                        .HasColumnType("nvarchar(255)")
+                        .HasColumnName("name");
+
+                    b.Property<string>("Note")
+                        .HasMaxLength(4000)
+                        .HasColumnType("nvarchar(4000)")
+                        .HasColumnName("note");
+
+                    b.Property<string>("Phone")
+                        .HasMaxLength(255)
+                        .HasColumnType("nvarchar(255)")
+                        .HasColumnName("phone");
+
+                    b.Property<DateTimeOffset>("UpdatedAt")
+                        .HasColumnType("datetimeoffset")
+                        .HasColumnName("updated_at");
+
+                    b.Property<int?>("UsedeskId")
+                        .HasColumnType("int")
+                        .HasColumnName("usedesk_id");
+
+                    b.HasKey("Id")
+                        .HasName("pk_client_companies");
+
+                    b.HasIndex("Name")
+                        .HasDatabaseName("ix_client_companies_name");
+
+                    b.HasIndex("UsedeskId")
+                        .IsUnique()
+                        .HasDatabaseName("ix_client_companies_usedesk_id")
+                        .HasFilter("usedesk_id IS NOT NULL");
+
+                    b.ToTable("client_companies", (string)null);
                 });
 
             modelBuilder.Entity("Relayo.Core.Clients.ClientIdentity", b =>
@@ -823,6 +1022,10 @@ namespace Relayo.Core.Data.Migrations
                     b.Property<DateTimeOffset>("UpdatedAt")
                         .HasColumnType("datetimeoffset")
                         .HasColumnName("updated_at");
+
+                    b.Property<string>("WorkingHours")
+                        .HasColumnType("nvarchar(max)")
+                        .HasColumnName("working_hours");
 
                     b.HasKey("Id")
                         .HasName("pk_company_settings");
@@ -1032,6 +1235,14 @@ namespace Relayo.Core.Data.Migrations
                     b.Property<DateTimeOffset?>("ReminderAt")
                         .HasColumnType("datetimeoffset")
                         .HasColumnName("reminder_at");
+
+                    b.Property<Guid?>("SlaPolicyId")
+                        .HasColumnType("uniqueidentifier")
+                        .HasColumnName("sla_policy_id");
+
+                    b.Property<DateTimeOffset?>("SlaStartedAt")
+                        .HasColumnType("datetimeoffset")
+                        .HasColumnName("sla_started_at");
 
                     b.Property<string>("Source")
                         .IsRequired()
@@ -1430,6 +1641,55 @@ namespace Relayo.Core.Data.Migrations
                     b.ToTable("attachments", (string)null);
                 });
 
+            modelBuilder.Entity("Relayo.Core.Notifications.AgentNotification", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uniqueidentifier")
+                        .HasColumnName("id");
+
+                    b.Property<DateTimeOffset>("CreatedAt")
+                        .HasColumnType("datetimeoffset")
+                        .HasColumnName("created_at");
+
+                    b.Property<DateTimeOffset?>("ReadAt")
+                        .HasColumnType("datetimeoffset")
+                        .HasColumnName("read_at");
+
+                    b.Property<string>("Source")
+                        .HasMaxLength(255)
+                        .HasColumnType("nvarchar(255)")
+                        .HasColumnName("source");
+
+                    b.Property<string>("Text")
+                        .IsRequired()
+                        .HasMaxLength(4000)
+                        .HasColumnType("nvarchar(4000)")
+                        .HasColumnName("text");
+
+                    b.Property<Guid?>("TicketId")
+                        .HasColumnType("uniqueidentifier")
+                        .HasColumnName("ticket_id");
+
+                    b.Property<Guid>("UserId")
+                        .HasColumnType("uniqueidentifier")
+                        .HasColumnName("user_id");
+
+                    b.HasKey("Id")
+                        .HasName("pk_agent_notifications");
+
+                    b.HasIndex("TicketId")
+                        .HasDatabaseName("ix_agent_notifications_ticket_id");
+
+                    b.HasIndex("UserId", "CreatedAt")
+                        .HasDatabaseName("ix_agent_notifications_user_id_created_at");
+
+                    b.HasIndex("UserId", "ReadAt")
+                        .HasDatabaseName("ix_agent_notifications_user_id_read_at");
+
+                    b.ToTable("agent_notifications", (string)null);
+                });
+
             modelBuilder.Entity("Relayo.Core.Sites.Site", b =>
                 {
                     b.Property<Guid>("Id")
@@ -1674,6 +1934,210 @@ namespace Relayo.Core.Data.Migrations
                     b.ToTable("widget_versions", (string)null);
                 });
 
+            modelBuilder.Entity("Relayo.Core.Sla.SlaPolicy", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uniqueidentifier")
+                        .HasColumnName("id");
+
+                    b.Property<bool>("ByAssignee")
+                        .HasColumnType("bit")
+                        .HasColumnName("by_assignee");
+
+                    b.Property<bool>("CountNotes")
+                        .HasColumnType("bit")
+                        .HasColumnName("count_notes");
+
+                    b.Property<DateTimeOffset>("CreatedAt")
+                        .HasColumnType("datetimeoffset")
+                        .HasColumnName("created_at");
+
+                    b.Property<bool>("IsDefault")
+                        .HasColumnType("bit")
+                        .HasColumnName("is_default");
+
+                    b.Property<bool>("IsDeleted")
+                        .HasColumnType("bit")
+                        .HasColumnName("is_deleted");
+
+                    b.Property<bool>("IsEnabled")
+                        .HasColumnType("bit")
+                        .HasColumnName("is_enabled");
+
+                    b.Property<string>("Name")
+                        .IsRequired()
+                        .HasMaxLength(255)
+                        .HasColumnType("nvarchar(255)")
+                        .HasColumnName("name");
+
+                    b.Property<int>("Position")
+                        .HasColumnType("int")
+                        .HasColumnName("position");
+
+                    b.Property<string>("Targets")
+                        .IsRequired()
+                        .HasColumnType("nvarchar(max)")
+                        .HasColumnName("targets");
+
+                    b.Property<DateTimeOffset>("UpdatedAt")
+                        .HasColumnType("datetimeoffset")
+                        .HasColumnName("updated_at");
+
+                    b.Property<bool>("UseWorkingHours")
+                        .HasColumnType("bit")
+                        .HasColumnName("use_working_hours");
+
+                    b.Property<int?>("UsedeskId")
+                        .HasColumnType("int")
+                        .HasColumnName("usedesk_id");
+
+                    b.HasKey("Id")
+                        .HasName("pk_sla_policies");
+
+                    b.HasIndex("UsedeskId")
+                        .IsUnique()
+                        .HasDatabaseName("ix_sla_policies_usedesk_id")
+                        .HasFilter("usedesk_id IS NOT NULL");
+
+                    b.ToTable("sla_policies", (string)null);
+                });
+
+            modelBuilder.Entity("Relayo.Core.Sla.TicketSlaResult", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uniqueidentifier")
+                        .HasColumnName("id");
+
+                    b.Property<DateTimeOffset>("CompletedAt")
+                        .HasColumnType("datetimeoffset")
+                        .HasColumnName("completed_at");
+
+                    b.Property<int>("ElapsedSeconds")
+                        .HasColumnType("int")
+                        .HasColumnName("elapsed_seconds");
+
+                    b.Property<Guid?>("GroupId")
+                        .HasColumnType("uniqueidentifier")
+                        .HasColumnName("group_id");
+
+                    b.Property<Guid?>("MessageId")
+                        .HasColumnType("uniqueidentifier")
+                        .HasColumnName("message_id");
+
+                    b.Property<string>("Metric")
+                        .IsRequired()
+                        .HasMaxLength(16)
+                        .HasColumnType("nvarchar(16)")
+                        .HasColumnName("metric");
+
+                    b.Property<Guid?>("OperatorId")
+                        .HasColumnType("uniqueidentifier")
+                        .HasColumnName("operator_id");
+
+                    b.Property<Guid?>("PolicyId")
+                        .HasColumnType("uniqueidentifier")
+                        .HasColumnName("policy_id");
+
+                    b.Property<DateTimeOffset>("StartedAt")
+                        .HasColumnType("datetimeoffset")
+                        .HasColumnName("started_at");
+
+                    b.Property<bool>("Success")
+                        .HasColumnType("bit")
+                        .HasColumnName("success");
+
+                    b.Property<int>("TargetSeconds")
+                        .HasColumnType("int")
+                        .HasColumnName("target_seconds");
+
+                    b.Property<Guid>("TicketId")
+                        .HasColumnType("uniqueidentifier")
+                        .HasColumnName("ticket_id");
+
+                    b.Property<int?>("UsedeskId")
+                        .HasColumnType("int")
+                        .HasColumnName("usedesk_id");
+
+                    b.HasKey("Id")
+                        .HasName("pk_ticket_sla_results");
+
+                    b.HasIndex("UsedeskId")
+                        .IsUnique()
+                        .HasDatabaseName("ix_ticket_sla_results_usedesk_id")
+                        .HasFilter("usedesk_id IS NOT NULL");
+
+                    b.HasIndex("CompletedAt", "Metric")
+                        .HasDatabaseName("ix_ticket_sla_results_completed_at_metric");
+
+                    b.HasIndex("TicketId", "CompletedAt")
+                        .HasDatabaseName("ix_ticket_sla_results_ticket_id_completed_at");
+
+                    b.ToTable("ticket_sla_results", (string)null);
+                });
+
+            modelBuilder.Entity("Relayo.Core.Sla.TicketSlaTimer", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uniqueidentifier")
+                        .HasColumnName("id");
+
+                    b.Property<DateTimeOffset>("DueAt")
+                        .HasColumnType("datetimeoffset")
+                        .HasColumnName("due_at");
+
+                    b.Property<Guid?>("MessageId")
+                        .HasColumnType("uniqueidentifier")
+                        .HasColumnName("message_id");
+
+                    b.Property<string>("Metric")
+                        .IsRequired()
+                        .HasMaxLength(16)
+                        .HasColumnType("nvarchar(16)")
+                        .HasColumnName("metric");
+
+                    b.Property<DateTimeOffset?>("PausedAt")
+                        .HasColumnType("datetimeoffset")
+                        .HasColumnName("paused_at");
+
+                    b.Property<int>("PausedSeconds")
+                        .HasColumnType("int")
+                        .HasColumnName("paused_seconds");
+
+                    b.Property<Guid>("PolicyId")
+                        .HasColumnType("uniqueidentifier")
+                        .HasColumnName("policy_id");
+
+                    b.Property<DateTimeOffset>("StartedAt")
+                        .HasColumnType("datetimeoffset")
+                        .HasColumnName("started_at");
+
+                    b.Property<int>("TargetSeconds")
+                        .HasColumnType("int")
+                        .HasColumnName("target_seconds");
+
+                    b.Property<Guid>("TicketId")
+                        .HasColumnType("uniqueidentifier")
+                        .HasColumnName("ticket_id");
+
+                    b.HasKey("Id")
+                        .HasName("pk_ticket_sla_timers");
+
+                    b.HasIndex("DueAt")
+                        .HasDatabaseName("ix_ticket_sla_timers_due_at");
+
+                    b.HasIndex("PolicyId")
+                        .HasDatabaseName("ix_ticket_sla_timers_policy_id");
+
+                    b.HasIndex("TicketId", "Metric")
+                        .IsUnique()
+                        .HasDatabaseName("ix_ticket_sla_timers_ticket_id_metric");
+
+                    b.ToTable("ticket_sla_timers", (string)null);
+                });
+
             modelBuilder.Entity("Relayo.Core.Tags.Tag", b =>
                 {
                     b.Property<Guid>("Id")
@@ -1794,6 +2258,12 @@ namespace Relayo.Core.Data.Migrations
                     b.Property<DateTimeOffset>("CreatedAt")
                         .HasColumnType("datetimeoffset")
                         .HasColumnName("created_at");
+
+                    b.Property<bool>("IsDeleted")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("bit")
+                        .HasDefaultValue(false)
+                        .HasColumnName("is_deleted");
 
                     b.Property<string>("Name")
                         .IsRequired()
@@ -2016,6 +2486,23 @@ namespace Relayo.Core.Data.Migrations
                         .HasConstraintName("fk_email_channels_sites_site_id");
                 });
 
+            modelBuilder.Entity("Relayo.Core.Channels.EmailMessage", b =>
+                {
+                    b.HasOne("Relayo.Core.Channels.EmailChannel", null)
+                        .WithMany()
+                        .HasForeignKey("ChannelId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired()
+                        .HasConstraintName("fk_email_messages_email_channels_channel_id");
+
+                    b.HasOne("Relayo.Core.Conversations.Ticket", null)
+                        .WithMany()
+                        .HasForeignKey("TicketId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired()
+                        .HasConstraintName("fk_email_messages_tickets_ticket_id");
+                });
+
             modelBuilder.Entity("Relayo.Core.Channels.TelegramBot", b =>
                 {
                     b.HasOne("Relayo.Core.Sites.Site", null)
@@ -2055,6 +2542,12 @@ namespace Relayo.Core.Data.Migrations
 
             modelBuilder.Entity("Relayo.Core.Clients.Client", b =>
                 {
+                    b.HasOne("Relayo.Core.Clients.ClientCompany", null)
+                        .WithMany()
+                        .HasForeignKey("CompanyId")
+                        .OnDelete(DeleteBehavior.SetNull)
+                        .HasConstraintName("fk_clients_client_companies_company_id");
+
                     b.HasOne("Relayo.Core.Sites.Site", null)
                         .WithMany()
                         .HasForeignKey("SiteId")
@@ -2171,6 +2664,22 @@ namespace Relayo.Core.Data.Migrations
                         .HasConstraintName("fk_attachments_chats_chat_id");
                 });
 
+            modelBuilder.Entity("Relayo.Core.Notifications.AgentNotification", b =>
+                {
+                    b.HasOne("Relayo.Core.Conversations.Ticket", null)
+                        .WithMany()
+                        .HasForeignKey("TicketId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .HasConstraintName("fk_agent_notifications_tickets_ticket_id");
+
+                    b.HasOne("Relayo.Core.Users.User", null)
+                        .WithMany()
+                        .HasForeignKey("UserId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired()
+                        .HasConstraintName("fk_agent_notifications_users_user_id");
+                });
+
             modelBuilder.Entity("Relayo.Core.Sites.SiteKey", b =>
                 {
                     b.HasOne("Relayo.Core.Sites.Site", "Site")
@@ -2215,6 +2724,26 @@ namespace Relayo.Core.Data.Migrations
                         .OnDelete(DeleteBehavior.Cascade)
                         .IsRequired()
                         .HasConstraintName("fk_widget_versions_widgets_widget_id");
+                });
+
+            modelBuilder.Entity("Relayo.Core.Sla.TicketSlaResult", b =>
+                {
+                    b.HasOne("Relayo.Core.Conversations.Ticket", null)
+                        .WithMany()
+                        .HasForeignKey("TicketId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired()
+                        .HasConstraintName("fk_ticket_sla_results_tickets_ticket_id");
+                });
+
+            modelBuilder.Entity("Relayo.Core.Sla.TicketSlaTimer", b =>
+                {
+                    b.HasOne("Relayo.Core.Conversations.Ticket", null)
+                        .WithMany()
+                        .HasForeignKey("TicketId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired()
+                        .HasConstraintName("fk_ticket_sla_timers_tickets_ticket_id");
                 });
 
             modelBuilder.Entity("Relayo.Core.Tags.TicketTag", b =>

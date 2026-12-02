@@ -35,7 +35,6 @@ public class EmailChannelTests
         Assert.Throws<DomainException>(() => Server(email: email));
 
     [Theory]
-    [InlineData("")]
     [InlineData("imaps://imap.example.test")]
     [InlineData("imap.example.test:993")]
     [InlineData("imap.example.test/inbox")]
@@ -53,6 +52,23 @@ public class EmailChannelTests
     public void Name_is_required() =>
         Assert.Throws<DomainException>(() =>
             new EmailChannel(" ", Guid.NewGuid(), true, false, EmailQuoting.SendToClient, Server(), Server(), Now));
+
+    [Fact]
+    public void Channel_without_a_server_or_password_cannot_be_enabled()
+    {
+        Assert.False(Server(host: " ").IsConfigured);
+        Assert.False(Server(password: "").IsConfigured);
+        var error = Assert.Throws<DomainException>(() =>
+            new EmailChannel("Support", Guid.NewGuid(), true, false, EmailQuoting.SendToClient, Server(password: ""), Server(), Now));
+        Assert.Contains("passwords to enable", error.Message);
+
+        // Выключенным — можно; включить — после ввода пароля.
+        var channel = new EmailChannel("Support", Guid.NewGuid(), false, false, EmailQuoting.SendToClient, Server(password: ""), Server(), Now);
+        Assert.False(channel.IsConfigured);
+        channel.SetServers(Server(), Server());
+        channel.Update("Support", channel.SiteId, true, false, EmailQuoting.SendToClient);
+        Assert.True(channel.IsEnabled);
+    }
 
     [Fact]
     public void Changing_a_server_resets_the_check()

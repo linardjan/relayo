@@ -82,7 +82,8 @@ internal static class TicketEndpoints
         // Ответ: JSON {chatId, text} или multipart/form-data (chatId, text, files) — с вложениями.
         tickets.MapPost("/{id:guid}/messages", async (Guid id, HttpRequest http, ClaimsPrincipal user,
             TicketService service, AttachmentLimits limits, WidgetEvents widgetEvents, TelegramOutbox telegram,
-            WhatsAppOutbox whatsApp, OperatorNotifier operators, AutomationEvents automation, CancellationToken ct) =>
+            WhatsAppOutbox whatsApp, Channels.Email.EmailOutbox emailOutbox, OperatorNotifier operators, AutomationEvents automation,
+            CancellationToken ct) =>
         {
             var request = await ReadReplyAsync(http, limits, ct);
             var before = await service.GetStatusAsync(id, ct);
@@ -91,6 +92,8 @@ internal static class TicketEndpoints
                 await telegram.SendOperatorReplyAsync(delivery.BotId, delivery.ChatId, alias, delivery.Text, delivery.Files);
             if (reply.WhatsApp is { OperatorAlias: { } waAlias } waDelivery)
                 await whatsApp.SendOperatorReplyAsync(waDelivery.ChannelId, waDelivery.ChatJid, waAlias, waDelivery.Text, waDelivery.Files);
+            if (reply.Email is { } email)
+                await emailOutbox.SendAsync(email);
             // Ответ видит и виджет: переписка в Telegram продолжает тот же чат.
             await widgetEvents.PublishAsync(reply.WidgetMessage, reply.Recipients);
             await operators.MessageCreatedAsync(id, reply.Message);

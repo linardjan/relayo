@@ -133,4 +133,36 @@ public class EmailReceivingTests
         channel.Update("Mail", channel.SiteId, true, true, EmailQuoting.SendToClient);
         Assert.Equal(99, channel.StartReading(2, 100));
     }
+
+    [Fact]
+    public void Address_lists_are_parsed_with_names_and_commas_in_quotes()
+    {
+        var list = EmailReplyService.Parse("\"Иванов, Иван\" <ivan@example.test>, boss@example.test, не адрес");
+
+        Assert.Equal(["ivan@example.test", "boss@example.test"], list.Select(a => a.Address));
+        Assert.Equal("Иванов, Иван", list[0].DisplayName);
+        Assert.Empty(EmailReplyService.Parse(null));
+    }
+
+    [Fact]
+    public void Reply_html_escapes_text_and_keeps_line_breaks() =>
+        Assert.Equal("<div>Здравствуйте &lt;Анна&gt;!<br>Заказ &amp; оплата</div>", EmailReplyService.Html("Здравствуйте <Анна>!\r\nЗаказ & оплата"));
+
+    [Theory]
+    [InlineData("Auto-Submitted: auto-replied", "anna@example.test", true)]
+    [InlineData("Auto-Submitted: no", "anna@example.test", false)]
+    [InlineData("Precedence: bulk", "anna@example.test", true)]
+    [InlineData("X-Autoreply: yes", "anna@example.test", true)]
+    [InlineData("List-Id: <news.example.test>", "anna@example.test", true)]
+    [InlineData("X-Other: 1", "MAILER-DAEMON@example.test", true)]
+    [InlineData("X-Other: 1", "no-reply@example.test", true)]
+    [InlineData("X-Other: 1", "anna@example.test", false)]
+    public void Automatic_emails_are_recognized(string header, string from, bool expected)
+    {
+        var headers = new HeaderList();
+        var colon = header.IndexOf(':');
+        headers.Add(header[..colon], header[(colon + 1)..].Trim());
+
+        Assert.Equal(expected, EmailParser.IsAutomatic(headers, from));
+    }
 }

@@ -146,12 +146,10 @@ public class UsedeskImportRunTests
     [InlineData("not_equals", "neq")]
     public void Imported_email_channel_is_a_channel_condition(string op, string expected)
     {
-        // Писем Relayo пока не принимает: условие переносится как есть и заработает вместе с почтой.
         var m = Map([new("and", "message_from_client", null, null, null)], [new("and", "channel", null, op, "136")]);
 
         Assert.True(m.Complete, string.Join("; ", m.Missing));
         Assert.Equal([new RuleCondition("channel", expected, "email:mail136")], m.Input.Definition.WhatAll);
-        Assert.Contains(m.Notes, n => n.Contains("does not receive email yet"));
     }
 
     [Fact]

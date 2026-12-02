@@ -10,6 +10,7 @@ namespace Relayo.Core.Channels;
 /// <param name="MessageId">Message-ID без скобок (у письма без него — придуманный из UID и даты).</param>
 /// <param name="ThreadIds">In-Reply-To и References: Message-ID писем цепочки.</param>
 /// <param name="Text">Текстовая часть письма (или текст из HTML).</param>
+/// <param name="Automatic">Письмо автоответчика или рассылки (Auto-Submitted, Precedence, no-reply): правила на него не отвечают.</param>
 public sealed record EmailIncoming(
     string MessageId,
     string? InReplyTo,
@@ -22,7 +23,8 @@ public sealed record EmailIncoming(
     string Text,
     string? Html,
     IReadOnlyList<FileUpload> Files,
-    DateTimeOffset Date);
+    DateTimeOffset Date,
+    bool Automatic = false);
 
 /// <summary>
 /// Приём писем в тикеты, как в Usedesk (решение пользователя): новое письмо — новый тикет с темой письма; ответ клиента
@@ -36,6 +38,12 @@ public sealed class EmailConversationService(
     AttachmentService attachments,
     TimeProvider time)
 {
+    /// <summary>
+    /// ClientMessageId письма автоответчика или рассылки: по нему правила не отвечают автоответом (иначе два автоответчика
+    /// переписывались бы бесконечно). У обычного письма — «mail:».
+    /// </summary>
+    public const string AutomaticPrefix = "mail-auto:";
+
     /// <summary>
     /// null — письмо уже принято (повтор) или пропущено (письмо самого ящика). Файлы кладутся в S3 до транзакции;
     /// неподходящий файл не теряет письмо — оператор видит пометку.
@@ -96,7 +104,7 @@ public sealed class EmailConversationService(
             chat = ticket.Chats.OrderBy(c => c.CreatedAt).First();
         }
 
-        var message = Message.FromClient(chat, identity.Id, Channel.Email, text, $"mail:{hash[..32]}", now);
+        var message = Message.FromClient(chat, identity.Id, Channel.Email, text, $"{(mail.Automatic ? AutomaticPrefix : "mail:")}{hash[..32]}", now);
         db.Messages.Add(message);
         var views = attachments.Attach(message, files);
         chat.OnMessage(now);

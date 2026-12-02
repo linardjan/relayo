@@ -537,11 +537,7 @@ public static partial class UsedeskRuleMapping
                 if (!TryInt(c.Value, out var id))
                     return (null, Unsupported("unknown channel format"));
                 if (lookups.Channels.TryGetValue(id, out var key))
-                {
-                    if (key.StartsWith("email:", StringComparison.Ordinal))
-                        notes.Add("Email channel condition: Relayo does not receive email yet, the condition works once it does");
                     return (new RuleCondition("channel", equality, key), null);
-                }
                 if (lookups.UsedeskChannels?.TryGetValue(id, out var channel) == true)
                     return (null, Unsupported(IsRelayoPlatform(channel.Platform)
                         ? $"channel #{id} “{channel.Name}” ({channel.Platform}) is not imported yet (import Channels first)"

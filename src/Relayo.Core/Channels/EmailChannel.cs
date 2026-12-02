@@ -17,6 +17,7 @@ public enum MailSecurity
 
 /// <summary>
 /// Подключение к почтовому серверу (входящее IMAP или исходящее SMTP). Пароль — зашифрованный <c>SecretProtector</c>.
+/// Без сервера или пароля подключение «не настроено» (например, ящик перенесён из Usedesk без пароля): адрес есть всегда.
 /// </summary>
 /// <param name="Username">Имя пользователя для входа, если отличается от адреса; null — входить по адресу.</param>
 public sealed record MailServer(string Email, string Host, int Port, MailSecurity Security, string? Username,
@@ -30,7 +31,13 @@ public sealed record MailServer(string Email, string Host, int Port, MailSecurit
     /// <summary>Под каким именем входить на сервер.</summary>
     public string Login => Username ?? Email;
 
-    /// <summary>Проверяет и приводит поля к виду для хранения. <paramref name="side"/> — «Incoming» / «Outgoing» для текста ошибки.</summary>
+    /// <summary>Есть сервер и пароль: к нему можно подключиться.</summary>
+    public bool IsConfigured => Host.Length > 0 && ProtectedPassword.Length > 0;
+
+    /// <summary>
+    /// Проверяет и приводит поля к виду для хранения. <paramref name="side"/> — «Incoming» / «Outgoing» для текста ошибки.
+    /// Пустые сервер или пароль допустимы — подключение не настроено (включить такой канал нельзя).
+    /// </summary>
     public static MailServer Create(string side, string? email, string? host, int port, MailSecurity security,
         string? username, string protectedPassword)
     {
@@ -39,7 +46,7 @@ public sealed record MailServer(string Email, string Host, int Port, MailSecurit
             throw new DomainException(ErrorCodes.InvalidInput, $"{side} connection: enter a valid email address");
 
         host = host?.Trim().TrimEnd('.') ?? string.Empty;
-        if (host.Length is 0 or > HostMaxLength || host.Contains("://") || host.Any(c => c is '/' or ':' or '@' || char.IsWhiteSpace(c)))
+        if (host.Length > HostMaxLength || host.Contains("://") || host.Any(c => c is '/' or ':' or '@' || char.IsWhiteSpace(c)))
             throw new DomainException(ErrorCodes.InvalidInput,
                 $"{side} connection: the server is a host name or IP address without protocol and port");
 
@@ -55,8 +62,7 @@ public sealed record MailServer(string Email, string Host, int Port, MailSecurit
         if (string.Equals(username, email, StringComparison.OrdinalIgnoreCase))
             username = null;
 
-        ArgumentException.ThrowIfNullOrEmpty(protectedPassword);
-        return new MailServer(email, host.ToLowerInvariant(), port, security, username, protectedPassword);
+        return new MailServer(email, host.ToLowerInvariant(), port, security, username, protectedPassword ?? string.Empty);
     }
 }
 
@@ -86,8 +92,8 @@ public sealed class EmailChannel
         MailServer imap, MailServer smtp, DateTimeOffset now)
     {
         CreatedAt = now;
-        Update(name, siteId, enabled, forwardCreatesTicket, quoting);
         SetServers(imap, smtp);
+        Update(name, siteId, enabled, forwardCreatesTicket, quoting);
     }
 
     public Guid Id { get; private set; } = Guid.CreateVersion7();
@@ -108,6 +114,9 @@ public sealed class EmailChannel
 
     /// <summary>Исходящее соединение: через него уходят ответы операторов.</summary>
     public MailServer Smtp { get; private set; } = null!;
+
+    /// <summary>Оба подключения настроены (сервер и пароль): канал можно включить.</summary>
+    public bool IsConfigured => Imap.IsConfigured && Smtp.IsConfigured;
 
     public DateTimeOffset? LastCheckAt { get; private set; }
 
@@ -134,6 +143,7 @@ public sealed class EmailChannel
 
     public void LinkUsedeskChannel(int channelId) => UsedeskChannelId = channelId;
 
+    /// <summary>Общие настройки. Подключения задаются раньше (<see cref="SetServers"/>): включить можно только настроенный канал.</summary>
     public void Update(string name, Guid siteId, bool enabled, bool forwardCreatesTicket, EmailQuoting quoting)
     {
         name = name?.Trim() ?? string.Empty;
@@ -141,6 +151,9 @@ public sealed class EmailChannel
             throw new DomainException(ErrorCodes.InvalidInput, $"Name must be 1-{NameMaxLength} characters");
         if (!Enum.IsDefined(quoting))
             throw new DomainException(ErrorCodes.InvalidInput, "Unknown quoting mode");
+        if (enabled && !IsConfigured)
+            throw new DomainException(ErrorCodes.InvalidInput,
+                "Enter the incoming and outgoing servers and passwords to enable the channel");
 
         Name = name;
         SiteId = siteId;

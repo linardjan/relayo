@@ -37,7 +37,9 @@ public sealed record UsedeskChannel(
     string? SmtpPassword,
     string? SmtpEncrypted,
     bool Unencrypted,
-    bool Quotes);
+    bool Quotes,
+    string? OutgoingConnection = null,
+    string? InternalEmail = null);
 
 /// <summary>Telegram-бот Usedesk (telegram_settings). Токен — открытым текстом: не логировать и не отдавать наружу.</summary>
 public sealed record UsedeskTelegram(int Id, int? ChannelId, string? Token);
@@ -246,13 +248,14 @@ public sealed class UsedeskSource
         var channels = await ListAsync(db, """
             SELECT id, name, type, sub_type, deleted, incoming_connection, imap_host, imap_port, imap_username, imap_password,
                    imap_encrypted, from_email, main_email, smtp_host, smtp_port, smtp_username, smtp_password, smtp_encrypted,
-                   unencrypted_connection, quotes
+                   unencrypted_connection, quotes, outgoing_connection, internal_email
             FROM company_email_channels WHERE company_id = @company ORDER BY id
             """, company, r => new UsedeskChannel(Int(r, "id"), Str(r, "name") ?? "", Str(r, "type"), Str(r, "sub_type"),
             Bool(r, "deleted"), Str(r, "incoming_connection") ?? "", Str(r, "imap_host"), IntOrNull(r, "imap_port"),
             Str(r, "imap_username"), Str(r, "imap_password"), Str(r, "imap_encrypted"), Str(r, "from_email"), Str(r, "main_email"),
             Str(r, "smtp_host"), IntOrNull(r, "smtp_port"), Str(r, "smtp_username"), Str(r, "smtp_password"),
-            Str(r, "smtp_encrypted"), Bool(r, "unencrypted_connection"), Bool(r, "quotes")), ct);
+            Str(r, "smtp_encrypted"), Bool(r, "unencrypted_connection"), Bool(r, "quotes"),
+            Str(r, "outgoing_connection"), Str(r, "internal_email")), ct);
 
         var telegram = await ListAsync(db, "SELECT id, token, channel_id FROM telegram_settings WHERE company_id = @company ORDER BY id",
             company, r => new UsedeskTelegram(Int(r, "id"),

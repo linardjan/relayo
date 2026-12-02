@@ -23,7 +23,8 @@ public sealed record EmailChannelView(
     string? LastCheckMessage,
     DateTimeOffset CreatedAt,
     DateTimeOffset? LastPollAt = null,
-    string? LastPollError = null);
+    string? LastPollError = null,
+    bool IsConfigured = true);
 
 /// <param name="Password">Пусто при изменении — оставить сохранённый пароль.</param>
 public sealed record MailServerInput(string Email, string Host, int Port, MailSecurity Security, string? Username,
@@ -39,7 +40,8 @@ public sealed record EmailChannelInput(
     MailServerInput Smtp);
 
 /// <summary>Подключение с расшифрованным паролем: только для проверки связи и работы с почтой во внутреннем сервисе.</summary>
-public sealed record MailServerCredentials(string Host, int Port, MailSecurity Security, string Login, string Password);
+/// <param name="Email">Адрес ящика: у SMTP — адрес отправителя писем.</param>
+public sealed record MailServerCredentials(string Host, int Port, MailSecurity Security, string Login, string Password, string Email = "");
 
 /// <summary>Почтовые каналы (раздел «Каналы», только администратор). Подключение к серверам — во внутреннем сервисе.</summary>
 public sealed class EmailChannelService(RelayoDbContext db, SecretProtector protector, TimeProvider time)
@@ -74,8 +76,9 @@ public sealed class EmailChannelService(RelayoDbContext db, SecretProtector prot
     {
         var channel = await FindAsync(channelId, ct);
         await EnsureSiteAsync(input.SiteId, ct);
-        channel.Update(input.Name, input.SiteId, input.IsEnabled, input.ForwardCreatesTicket, input.Quoting);
+        // Сначала подключения: включить канал можно в том же сохранении, в котором введены пароли.
         channel.SetServers(Server("Incoming", input.Imap, channel.Imap), Server("Outgoing", input.Smtp, channel.Smtp));
+        channel.Update(input.Name, input.SiteId, input.IsEnabled, input.ForwardCreatesTicket, input.Quoting);
         await EnsureMailboxFreeAsync(channel, ct);
         await db.SaveChangesAsync(ct);
         return await GetAsync(channel.Id, ct);
@@ -91,11 +94,14 @@ public sealed class EmailChannelService(RelayoDbContext db, SecretProtector prot
         await db.SaveChangesAsync(ct);
     }
 
-    /// <summary>Входящее и исходящее подключения с паролями — для проверки связи.</summary>
+    /// <summary>Входящее и исходящее подключения с паролями — для проверки связи, чтения ящика и отправки.</summary>
     public async Task<(MailServerCredentials Imap, MailServerCredentials Smtp)> GetCredentialsAsync(Guid channelId,
         CancellationToken ct)
     {
         var channel = await FindAsync(channelId, ct);
+        if (!channel.IsConfigured)
+            throw new DomainException(ErrorCodes.InvalidInput,
+                "The channel is not configured: enter the incoming and outgoing servers and passwords");
         return (Credentials(channel.Imap), Credentials(channel.Smtp));
     }
 
@@ -111,20 +117,19 @@ public sealed class EmailChannelService(RelayoDbContext db, SecretProtector prot
         await db.EmailChannels.SingleOrDefaultAsync(c => c.Id == channelId, ct)
         ?? throw new DomainException(ErrorCodes.EmailChannelNotFound, "Email channel not found");
 
-    /// <summary>Новый пароль шифруется; пустой — остаётся сохранённый (при создании пароль обязателен).</summary>
+    /// <summary>Новый пароль шифруется; пустой — остаётся сохранённый, а если его нет — подключение не настроено.</summary>
     private MailServer Server(string side, MailServerInput? input, MailServer? current)
     {
         if (input is null)
             throw new DomainException(ErrorCodes.InvalidInput, $"{side} connection settings are required");
         var password = !string.IsNullOrEmpty(input.Password)
             ? protector.Protect(input.Password)
-            : current?.ProtectedPassword
-              ?? throw new DomainException(ErrorCodes.InvalidInput, $"{side} connection: password is required");
+            : current?.ProtectedPassword ?? string.Empty;
         return MailServer.Create(side, input.Email, input.Host, input.Port, input.Security, input.Username, password);
     }
 
     private MailServerCredentials Credentials(MailServer server) =>
-        new(server.Host, server.Port, server.Security, server.Login, protector.Unprotect(server.ProtectedPassword));
+        new(server.Host, server.Port, server.Security, server.Login, protector.Unprotect(server.ProtectedPassword), server.Email);
 
     private async Task EnsureSiteAsync(Guid siteId, CancellationToken ct)
     {
@@ -140,9 +145,9 @@ public sealed class EmailChannelService(RelayoDbContext db, SecretProtector prot
             throw new DomainException(ErrorCodes.MailboxTaken, $"The mailbox {email} is already connected");
     }
 
-    private static MailServerView View(MailServer s) => new(s.Email, s.Host, s.Port, s.Security, s.Username, true);
+    private static MailServerView View(MailServer s) => new(s.Email, s.Host, s.Port, s.Security, s.Username, s.ProtectedPassword.Length > 0);
 
     private static EmailChannelView ToView(EmailChannel c, string siteCode) =>
         new(c.Id, c.Name, c.SiteId, siteCode, c.IsEnabled, c.ForwardCreatesTicket, c.Quoting, View(c.Imap), View(c.Smtp),
-            c.LastCheckAt, c.LastCheckOk, c.LastCheckMessage, c.CreatedAt, c.LastPollAt, c.LastPollError);
+            c.LastCheckAt, c.LastCheckOk, c.LastCheckMessage, c.CreatedAt, c.LastPollAt, c.LastPollError, c.IsConfigured);
 }

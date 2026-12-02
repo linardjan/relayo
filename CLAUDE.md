@@ -48,7 +48,7 @@
   (`ConversationEvents`, `AutomationEvents`); долгие действия — durable-очереди (`telegram-outgoing`, `rules`, `rule-http`).
 - Новое поле в БД — миграция в `src/Relayo.Core/Data/Migrations`; у новых NOT NULL колонок задавать default и заполнять старые строки.
   Миграции применяются при старте Internal. Удалить уже применённую миграцию нельзя — делаем следующую.
-  До первого выпуска все миграции объединены в одну `Initial` (последний раз — 01.12.2026): база, созданная прежними
+  До первого выпуска все миграции объединены в одну `Initial` (последний раз — 02.12.2026): база, созданная прежними
   миграциями, её не примет — пересоздать базу (`docker compose rm -sf mssql` + удалить том `relayo_mssql-data`).
   При объединении вернуть в новую `Initial` ручные части старой: SQL секционирования `messages` и значения по умолчанию
   только в БД (`tickets.source`, `.priority`, `messages.visibility`, `clients.is_vip`, `.is_spammer`, `whatsapp_channels.mode`, `.is_connected`).
@@ -82,4 +82,5 @@
 - Сообщения с файлами в виджете ограничены `PUBLIC_RATE_LIMIT_UPLOADS_PER_MINUTE` (10 в минуту с адреса): проверки не должны слать файлы в цикле.
 - Приём почты **не меняет ящик** (решение пользователя: до переключения его читает и Usedesk): IMAP только на чтение,
   без «прочитано», позиция — UID в `email_channels`; берутся только письма после включения канала. Тестовый сервер —
-  `docker compose --profile mail up -d mail` (GreenMail, `support@relayo.test`), для проверок `EMAIL_POLL_SECONDS=5`.
+  `docker compose --profile mail up -d mail` (GreenMail, `support@relayo.test`; письма любого адресата — REST API
+  `localhost:8083/api/user/<адрес>/messages/`), для проверок `EMAIL_POLL_SECONDS=5`. Ответы письмом — очередь `email-outgoing`.

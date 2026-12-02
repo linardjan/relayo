@@ -59,7 +59,9 @@ const db = (sql) => execFileSync('node', [path.join(__dirname, 'db.cjs'), sql], 
     let p = await preview()
     check('preview: only our company', p.users.length === 5 && !p.users.some((u) => u.id === 201) && !p.email.some((c) => c.id === 20), `${p.users.length} users`)
     check('preview: support and bot accounts are not importable', p.users.filter((u) => u.problem).map((u) => u.id).join() === '104,105')
-    check('preview: internal mailbox has a problem', /not supported/.test(p.email.find((c) => c.id === 15)?.problem ?? ''))
+    const inner = p.email.find((c) => c.id === 15)
+    check('preview: internal mailbox is importable disabled, with what to enter', inner && !inner.problem
+      && inner.notes.some((n) => /Imported disabled/.test(n)) && inner.notes.some((n) => /internal mailbox/.test(n)), JSON.stringify(inner))
     check('preview: deleted Pact connection shown as deleted', p.whatsApp.length === 2 && !p.whatsApp[0].deleted && p.whatsApp[1].deleted
       && /Deleted in Usedesk/.test(p.whatsApp[1].notes[0]), JSON.stringify(p.whatsApp.map((w) => [w.id, w.deleted, w.notes[0]])))
     check('preview: no token in the response', !JSON.stringify(p).includes('AAAAAAAAAAAAAAAAAAAA') && !JSON.stringify(p).includes('fake-imap-password'))
@@ -112,9 +114,19 @@ const db = (sql) => execFileSync('node', [path.join(__dirname, 'db.cjs'), sql], 
     const noSite = await call('POST', '/usedesk/import', { kind: 'Email', ids: [10] })
     check('channels need a site', noSite.status === 400, String(noSite.status))
     const mail = await call('POST', '/usedesk/import', { kind: 'Email', ids: [10, 15], siteId })
-    check('mailbox imported, internal one skipped', mail.body?.imported === 1 && mail.body.skipped[0]?.id === 15, JSON.stringify(mail.body))
+    check('mailbox and internal mailbox imported', mail.body?.imported === 2 && !mail.body.skipped.length, JSON.stringify(mail.body))
     const mailRow = db("SELECT imap_email, imap_host, imap_port, imap_security, smtp_port, smtp_security, quoting, imap_protected_password FROM email_channels WHERE usedesk_channel_id = 10")
     check('mailbox settings mapped', mailRow.startsWith('support@example.test|imap.example.test|993|Ssl|587|StartTls|SendToClient|') && !mailRow.includes('fake-imap-password'), mailRow)
+    // Внутренний ящик: адрес есть, серверов и паролей нет — выключен и «не настроен»; включить нельзя, проверку не запустить
+    const innerView = (await call('GET', '/email-channels')).body.find((c) => c.imap.email === 'inner@example.test')
+    check('internal mailbox: disabled, not configured', innerView && !innerView.isEnabled && !innerView.isConfigured && innerView.imap.host === ''
+      && !innerView.imap.hasPassword, JSON.stringify(innerView && { ...innerView, lastCheckMessage: undefined }))
+    const enable = await call('PUT', `/email-channels/${innerView?.id}`, { ...innerView, isEnabled: true, imap: { ...innerView?.imap, password: '' }, smtp: { ...innerView?.smtp, password: '' } })
+    check('not configured mailbox cannot be enabled', enable.status === 400 && /passwords to enable/.test(enable.body?.title ?? ''), `${enable.status} ${enable.body?.title}`)
+    const checkInner = await call('POST', `/email-channels/${innerView?.id}/check`)
+    check('not configured mailbox: no connection check', checkInner.status === 400 && /not configured/.test(checkInner.body?.title ?? ''), `${checkInner.status} ${checkInner.body?.title}`)
+    const rename = await call('PUT', `/email-channels/${innerView?.id}`, { ...innerView, name: 'Inner renamed', imap: { ...innerView?.imap, password: '' }, smtp: { ...innerView?.smtp, password: '' } })
+    check('not configured mailbox can be saved disabled', rename.status === 200 && rename.body.name === 'Inner renamed' && rename.body.lastCheckAt === null, `${rename.status} ${rename.body?.title ?? ''}`)
 
     const tg = await call('POST', '/usedesk/import', { kind: 'Telegram', ids: [1], siteId })
     // Токен фейковый: Telegram его отклоняет (или недоступен) — бот не создаётся, вебхук не трогается.

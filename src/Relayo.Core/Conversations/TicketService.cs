@@ -108,11 +108,12 @@ public sealed record OperatorReply(
     TicketSummary Ticket,
     WidgetRecipients Recipients,
     TelegramDelivery? Telegram,
-    WhatsAppDelivery? WhatsApp = null);
+    WhatsAppDelivery? WhatsApp = null,
+    Channels.OutgoingEmail? Email = null);
 
 /// <summary>Работа операторов с тикетами.</summary>
 public sealed class TicketService(RelayoDbContext db, WidgetConversationService widgets, AttachmentService attachments,
-    TimeProvider time)
+    TimeProvider time, Channels.EmailReplyService emailReplies)
 {
     /// <summary>Подпись автоответов правил в админке.</summary>
     public const string AutoReplyName = "Auto-reply";
@@ -379,9 +380,8 @@ public sealed class TicketService(RelayoDbContext db, WidgetConversationService 
 
         var route = await ReplyRouteAsync(chat.Id, ct);
         var channel = route.Channel;
-        // Ответ письмом — следующий шаг: пока ответ в почтовый тикет никуда бы не ушёл.
-        if (channel == Channel.Email)
-            throw new DomainException(ErrorCodes.InvalidInput, "Replies by email are not available yet: answer the client from the mailbox for now");
+        // Ящик проверяется до загрузки файлов: выключенный — ошибка, ответ не должен пропасть.
+        var mailbox = channel == Channel.Email ? await emailReplies.ReplyChannelAsync(ticket.Id, ct) : null;
         var files = await attachments.StoreAsync(uploads, ct);
         var telegram = route.Telegram is { } r ? new TelegramDelivery(r.BotId, r.ChatId, user.Alias!, text, files) : null;
         var whatsApp = route.WhatsApp is { } w ? new WhatsAppDelivery(w.ChannelId, w.ChatJid, user.Alias!, text, files) : null;
@@ -392,6 +392,7 @@ public sealed class TicketService(RelayoDbContext db, WidgetConversationService 
         var views = attachments.Attach(message, files);
         chat.OnMessage(now);
         ticket.OnOperatorMessage(operatorId, AttachmentService.Preview(text, files), now);
+        var email = mailbox is not null ? await emailReplies.ComposeAsync(mailbox, ticket, message.Id, text, user.Alias, files, ct) : null;
         await db.SaveChangesAsync(ct);
 
         return new OperatorReply(
@@ -401,7 +402,8 @@ public sealed class TicketService(RelayoDbContext db, WidgetConversationService 
             await GetSummaryAsync(ticketId, ct),
             await widgets.GetRecipientsAsync(chat, ct),
             telegram,
-            whatsApp);
+            whatsApp,
+            email);
     }
 
     /// <summary>

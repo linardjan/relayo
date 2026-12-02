@@ -8,6 +8,9 @@ using Relayo.Core.Users;
 namespace Relayo.Internal.Usedesk;
 
 /// <summary>Виджет Usedesk в виде настроек Relayo и что из него не переносится.</summary>
+/// <summary>Почтовый канал Usedesk: настройки (null — не переносится, причина в Problem) и что ввести на странице канала.</summary>
+public sealed record EmailChannelMapping(EmailChannelInput? Input, string? Problem, IReadOnlyList<string> Notes);
+
 public sealed record WidgetMapping(WidgetInput Input, string? TelegramUsername, string? WhatsAppPhone, IReadOnlyList<string> Notes);
 
 /// <summary>
@@ -93,40 +96,106 @@ public static partial class UsedeskMapping
         return unencrypted || value is "" or "none" or "no" ? MailSecurity.None : MailSecurity.StartTls;
     }
 
-    /// <summary>Адрес ящика: имя пользователя IMAP, если это адрес, иначе основной или адрес отправителя.</summary>
+    /// <summary>
+    /// Адрес ящика: имя пользователя IMAP, если это адрес, иначе основной, адрес отправителя или имя пользователя SMTP.
+    /// null — адреса нет (такой канал не переносится).
+    /// </summary>
     public static string? MailboxAddress(UsedeskChannel c) =>
-        new[] { c.ImapUsername, c.MainEmail, c.FromEmail }.FirstOrDefault(v => v is not null && v.Contains('@'))?.Trim();
+        new[] { c.ImapUsername, c.MainEmail, c.FromEmail, c.SmtpUsername }.Select(v => v?.Trim()).FirstOrDefault(IsAddress);
 
-    /// <summary>Почтовый канал Usedesk в виде настроек Relayo или причина, по которой его нельзя перенести.</summary>
-    public static (EmailChannelInput? Input, string? Problem) EmailChannel(UsedeskChannel c, Guid siteId)
+    private static bool IsAddress(string? value) =>
+        value is { Length: > 0 } && System.Net.Mail.MailAddress.TryCreate(value, out var a) && a.Address == value;
+
+    /// <summary>
+    /// Почтовый канал Usedesk → настройки Relayo. Переносится любой ящик с адресом (решение пользователя: на каналы
+    /// ссылаются правила и история тикетов), но включённым — только тот, у которого оба подключения IMAP / SMTP с
+    /// паролями открытым текстом. Остальные — выключенными, с тем, что известно (адрес, сервер, порт, шифрование):
+    /// внутренний ящик Usedesk, Gmail и Microsoft 365 (вход через Google / Microsoft не переносится), пароль,
+    /// зашифрованный Laravel, или его нет. Что ввести на странице канала — в <see cref="EmailChannelMapping.Notes"/>.
+    /// </summary>
+    public static EmailChannelMapping EmailChannel(UsedeskChannel c, Guid siteId)
     {
-        if (!string.Equals(c.IncomingConnection, "external", StringComparison.OrdinalIgnoreCase))
-            return (null, $"The {c.IncomingConnection} mailbox of Usedesk is not supported: Relayo connects only by IMAP/SMTP");
         var address = MailboxAddress(c);
-        if (string.IsNullOrWhiteSpace(c.ImapHost) || string.IsNullOrWhiteSpace(c.SmtpHost) || address is null)
-            return (null, "IMAP or SMTP settings are incomplete");
-        if (string.IsNullOrEmpty(c.ImapPassword) || string.IsNullOrEmpty(c.SmtpPassword))
-            return (null, "No password in Usedesk");
-        if (IsLaravelEncrypted(c.ImapPassword) || IsLaravelEncrypted(c.SmtpPassword))
-            return (null, "Passwords are encrypted in Usedesk: enter them on the channel page");
+        if (address is null)
+            return new(null, "No mailbox address in Usedesk", []);
 
+        var incoming = ConnectionKind(c.IncomingConnection);
+        var outgoing = string.IsNullOrWhiteSpace(c.OutgoingConnection) ? incoming : ConnectionKind(c.OutgoingConnection);
+        var reasons = new List<string>();
         var imapSecurity = Security(c.ImapEncrypted, c.Unencrypted);
         var smtpSecurity = Security(c.SmtpEncrypted, c.Unencrypted);
-        var smtpAddress = new[] { c.FromEmail, c.SmtpUsername, address }.First(v => v is not null && v.Contains('@'))!.Trim();
+        var imap = incoming switch
+        {
+            "external" => new MailServerInput(address, c.ImapHost?.Trim() ?? string.Empty,
+                c.ImapPort ?? (imapSecurity == MailSecurity.Ssl ? 993 : 143), imapSecurity, c.ImapUsername?.Trim(),
+                Password("IMAP", c.ImapHost, c.ImapPassword, reasons)),
+            "gmail" => new MailServerInput(address, "imap.gmail.com", 993, MailSecurity.Ssl, null, null),
+            _ => new MailServerInput(address, string.Empty, 993, MailSecurity.Ssl, null, null),
+        };
+        var smtpAddress = new[] { c.FromEmail, c.SmtpUsername }.Select(v => v?.Trim()).FirstOrDefault(IsAddress) ?? address;
+        var smtp = outgoing switch
+        {
+            "external" => new MailServerInput(smtpAddress, c.SmtpHost?.Trim() ?? string.Empty,
+                c.SmtpPort ?? (smtpSecurity == MailSecurity.Ssl ? 465 : smtpSecurity == MailSecurity.StartTls ? 587 : 25), smtpSecurity,
+                c.SmtpUsername?.Trim(), Password("SMTP", c.SmtpHost, c.SmtpPassword, reasons)),
+            "gmail" => new MailServerInput(smtpAddress, "smtp.gmail.com", 465, MailSecurity.Ssl, null, null),
+            _ => new MailServerInput(smtpAddress, string.Empty, 587, MailSecurity.StartTls, null, null),
+        };
+        foreach (var kind in new[] { incoming, outgoing }.Distinct())
+            if (KindReason(kind, c.InternalEmail) is { } reason)
+                reasons.Add(reason);
+
+        var configured = imap is { Host.Length: > 0, Password.Length: > 0 } && smtp is { Host.Length: > 0, Password.Length: > 0 };
         var name = Clip(c.Name, Core.Channels.EmailChannel.NameMaxLength) is { Length: > 0 } n ? n : address;
-        return (new EmailChannelInput(
+        var input = new EmailChannelInput(
             // Удалённый в Usedesk ящик — выключенным, для истории: Relayo не будет забирать из него почту.
             c.Deleted ? DeletedName(name, Core.Channels.EmailChannel.NameMaxLength) : name,
             siteId,
-            IsEnabled: !c.Deleted,
+            IsEnabled: !c.Deleted && configured,
             ForwardCreatesTicket: false,
             c.Quotes ? EmailQuoting.SendToClient : EmailQuoting.DoNotSend,
-            new MailServerInput(address, c.ImapHost.Trim(), c.ImapPort ?? (imapSecurity == MailSecurity.Ssl ? 993 : 143), imapSecurity,
-                c.ImapUsername, c.ImapPassword),
-            new MailServerInput(smtpAddress, c.SmtpHost.Trim(),
-                c.SmtpPort ?? (smtpSecurity == MailSecurity.Ssl ? 465 : smtpSecurity == MailSecurity.StartTls ? 587 : 25), smtpSecurity,
-                c.SmtpUsername, c.SmtpPassword)), null);
+            imap,
+            smtp);
+        // У удалённого ящика подсказки, что ввести, не нужны: он перенесён только для истории.
+        List<string> notes = configured || c.Deleted
+            ? []
+            : ["Imported disabled: enter the missing settings on the channel page, then enable it", .. reasons];
+        return new(input, null, notes);
     }
+
+    /// <summary>incoming_connection / outgoing_connection Usedesk: external (IMAP / SMTP), internal, gmail, microsoft_graph.</summary>
+    private static string ConnectionKind(string? value) => value?.Trim().ToLowerInvariant() ?? string.Empty;
+
+    /// <summary>Пароль, который можно перенести (открытым текстом), или null с причиной в <paramref name="reasons"/>.</summary>
+    private static string? Password(string protocol, string? host, string? password, List<string> reasons)
+    {
+        if (string.IsNullOrWhiteSpace(host))
+            reasons.Add($"The {protocol} server is not set in Usedesk");
+        if (string.IsNullOrEmpty(password))
+        {
+            reasons.Add($"No {protocol} password in Usedesk");
+            return null;
+        }
+        if (IsLaravelEncrypted(password))
+        {
+            reasons.Add($"The {protocol} password is encrypted in Usedesk: enter it on the channel page");
+            return null;
+        }
+        return password;
+    }
+
+    /// <summary>Почему подключение такого вида не переносится и что с ним делать; null — обычный IMAP / SMTP.</summary>
+    private static string? KindReason(string kind, string? internalEmail) => kind switch
+    {
+        "external" => null,
+        "internal" => "Usedesk internal mailbox" + (string.IsNullOrWhiteSpace(internalEmail) ? "" : $" ({internalEmail.Trim()})")
+                      + ": emails reached Usedesk by forwarding and were sent by Usedesk. Enter the IMAP and SMTP settings of the support mailbox itself",
+        "gmail" => "Gmail: Usedesk signed in through Google, which can't be transferred. Enter an app password of the Google account "
+                   + "(2-Step Verification on, IMAP enabled); the Gmail servers are filled in",
+        "microsoft_graph" => "Microsoft 365: Usedesk signed in through Microsoft, which can't be transferred, and Microsoft 365 "
+                             + "does not accept passwords over IMAP. Relayo can't connect this mailbox yet",
+        _ => $"Unknown Usedesk connection type “{kind}”: enter the IMAP and SMTP settings",
+    };
 
     /// <summary>
     /// Виджет Usedesk → настройки Relayo. Пункты — из messenger_settings того же канала: чат, Telegram (бот выбирается

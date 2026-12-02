@@ -175,6 +175,8 @@ export interface EmailChannel {
   quoting: EmailQuoting
   imap: MailServer
   smtp: MailServer
+  /** Оба подключения с сервером и паролем; иначе (например, перенесён из Usedesk без пароля) включить нельзя. */
+  isConfigured: boolean
   lastCheckAt: string | null
   lastCheckOk: boolean | null
   lastCheckMessage: string | null

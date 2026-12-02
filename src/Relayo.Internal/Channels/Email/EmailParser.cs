@@ -37,7 +37,26 @@ internal static class EmailParser
             files.Add(new FileUpload(name, contentType, stream.ToArray()));
         }
         return Build(message.From, message.Sender, message.To, message.Cc, message.Subject, message.MessageId,
-            message.InReplyTo, message.References, message.Date, uid, uidValidity, text, html, files);
+            message.InReplyTo, message.References, message.Date, uid, uidValidity, text, html, files) with
+        {
+            Automatic = IsAutomatic(message.Headers, message.From.Mailboxes.FirstOrDefault()?.Address),
+        };
+    }
+
+    /// <summary>
+    /// Письмо автоответчика, рассылки или с адреса «не отвечайте»: Auto-Submitted (кроме «no»), Precedence bulk / junk /
+    /// list / auto_reply, X-Autoreply, X-Autorespond, List-Id, отправитель mailer-daemon / postmaster / no-reply.
+    /// </summary>
+    internal static bool IsAutomatic(HeaderList headers, string? from)
+    {
+        if (headers[HeaderId.AutoSubmitted] is { } submitted && !submitted.Trim().Equals("no", StringComparison.OrdinalIgnoreCase))
+            return true;
+        if (headers["Precedence"]?.Trim().ToLowerInvariant() is "bulk" or "junk" or "list" or "auto_reply")
+            return true;
+        if (headers.Contains("X-Autoreply") || headers.Contains("X-Autorespond") || headers.Contains(HeaderId.ListId))
+            return true;
+        var local = from?.Split('@')[0].ToLowerInvariant() ?? string.Empty;
+        return local is "mailer-daemon" or "postmaster" or "noreply" or "no-reply" or "donotreply" or "do-not-reply";
     }
 
     /// <summary>Только заголовки (письмо слишком большое): текст — пометка.</summary>
@@ -45,7 +64,10 @@ internal static class EmailParser
     {
         var message = new MimeMessage(headers);
         return Build(message.From, message.Sender, message.To, message.Cc, message.Subject, message.MessageId,
-            message.InReplyTo, message.References, message.Date, uid, uidValidity, text, null, []);
+            message.InReplyTo, message.References, message.Date, uid, uidValidity, text, null, []) with
+        {
+            Automatic = IsAutomatic(headers, message.From.Mailboxes.FirstOrDefault()?.Address),
+        };
     }
 
     private static EmailIncoming Build(InternetAddressList from, MailboxAddress? sender, InternetAddressList to,

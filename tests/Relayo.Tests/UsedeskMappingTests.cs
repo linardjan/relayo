@@ -35,17 +35,21 @@ public class UsedeskMappingTests
     public void Mail_security(string encrypted, bool unencrypted, MailSecurity expected) =>
         Assert.Equal(expected, UsedeskMapping.Security(encrypted, unencrypted));
 
-    private static UsedeskChannel Mail(string incoming = "external", string? imapPassword = "fake-imap-password") =>
-        new(10, "Support mail", "email", null, false, incoming, "imap.example.test", 993, "support@example.test", imapPassword, "ssl",
-            "support@example.test", null, "smtp.example.test", null, "support@example.test", "fake-smtp-password", "tls", false, true);
+    private static UsedeskChannel Mail(string incoming = "external", string? imapPassword = "fake-imap-password", string? outgoing = null,
+        bool deleted = false, string? imapHost = "imap.example.test") =>
+        new(10, "Support mail", "email", null, deleted, incoming, imapHost, 993, "support@example.test", imapPassword, "ssl",
+            "support@example.test", null, "smtp.example.test", null, "support@example.test", "fake-smtp-password", "tls", false, true,
+            outgoing ?? incoming, "company-10@secure.usedesk.test");
 
     [Fact]
     public void Email_channel_maps_both_connections()
     {
         var site = Guid.NewGuid();
-        var (input, problem) = UsedeskMapping.EmailChannel(Mail(), site);
+        var (input, problem, notes) = UsedeskMapping.EmailChannel(Mail(), site);
         Assert.Null(problem);
         Assert.NotNull(input);
+        Assert.True(input.IsEnabled);
+        Assert.Empty(notes);
         Assert.Equal(site, input.SiteId);
         Assert.Equal(EmailQuoting.SendToClient, input.Quoting);
         Assert.Equal(("support@example.test", "imap.example.test", 993, MailSecurity.Ssl, "fake-imap-password"),
@@ -54,12 +58,56 @@ public class UsedeskMappingTests
         Assert.Equal((587, MailSecurity.StartTls), (input.Smtp.Port, input.Smtp.Security));
     }
 
-    [Fact]
-    public void Email_channel_problems()
+    [Theory]
+    [InlineData("external", null, "No IMAP password")]
+    [InlineData("external", "eyJpdiI6IkFBQUEiLCJ2YWx1ZSI6IkJCQiJ9", "IMAP password is encrypted")]
+    [InlineData("internal", null, "company-10@secure.usedesk.test")]
+    [InlineData("gmail", null, "app password")]
+    [InlineData("microsoft_graph", null, "can't connect")]
+    public void Email_channel_without_a_password_is_imported_disabled(string incoming, string? imapPassword, string why)
     {
-        Assert.Contains("not supported", UsedeskMapping.EmailChannel(Mail(incoming: "gmail"), Guid.Empty).Problem);
-        Assert.Contains("No password", UsedeskMapping.EmailChannel(Mail(imapPassword: null), Guid.Empty).Problem);
-        Assert.Contains("encrypted", UsedeskMapping.EmailChannel(Mail(imapPassword: "eyJpdiI6IkFBQUEiLCJ2YWx1ZSI6IkJCQiJ9"), Guid.Empty).Problem);
+        var (input, problem, notes) = UsedeskMapping.EmailChannel(Mail(incoming, imapPassword), Guid.Empty);
+
+        Assert.Null(problem);
+        Assert.NotNull(input);
+        Assert.False(input.IsEnabled);
+        Assert.Equal("support@example.test", input.Imap.Email);
+        Assert.Null(input.Imap.Password);
+        Assert.Contains(notes, n => n.Contains("Imported disabled"));
+        Assert.Contains(notes, n => n.Contains(why));
+    }
+
+    [Fact]
+    public void Gmail_servers_are_filled_in()
+    {
+        var (input, _, _) = UsedeskMapping.EmailChannel(Mail("gmail"), Guid.Empty);
+
+        Assert.Equal(("imap.gmail.com", 993, MailSecurity.Ssl), (input!.Imap.Host, input.Imap.Port, input.Imap.Security));
+        Assert.Equal(("smtp.gmail.com", 465, MailSecurity.Ssl), (input.Smtp.Host, input.Smtp.Port, input.Smtp.Security));
+    }
+
+    [Fact]
+    public void Internal_mailbox_keeps_its_external_smtp()
+    {
+        // Входящие — внутренний ящик Usedesk, исходящие — свой SMTP с паролем: SMTP переносится, IMAP вводится вручную.
+        var (input, _, notes) = UsedeskMapping.EmailChannel(Mail("internal", outgoing: "external", imapHost: null), Guid.Empty);
+
+        Assert.Equal("", input!.Imap.Host);
+        Assert.Equal(("smtp.example.test", "fake-smtp-password"), (input.Smtp.Host, input.Smtp.Password));
+        Assert.False(input.IsEnabled);
+        Assert.Contains(notes, n => n.Contains("internal mailbox"));
+    }
+
+    [Fact]
+    public void Deleted_mailbox_has_no_hints_and_no_address_is_a_problem()
+    {
+        var deleted = UsedeskMapping.EmailChannel(Mail("gmail", deleted: true), Guid.Empty);
+        Assert.False(deleted.Input!.IsEnabled);
+        Assert.Empty(deleted.Notes);
+
+        var noAddress = new UsedeskChannel(11, "No address", "email", null, false, "internal", null, null, null, null, null,
+            null, "Support", null, null, null, null, null, false, false);
+        Assert.Contains("No mailbox address", UsedeskMapping.EmailChannel(noAddress, Guid.Empty).Problem);
     }
 
     [Theory]

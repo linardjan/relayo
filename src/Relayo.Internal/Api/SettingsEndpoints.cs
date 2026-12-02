@@ -166,16 +166,20 @@ internal static class SettingsEndpoints
         settings.MapWhatsAppConnectionEndpoints();
         settings.MapUsedeskEndpoints();
 
-        // Почтовые каналы. Сохранение сразу проверяет подключение: результат виден на той же странице.
+        // Почтовые каналы. Сохранение сразу проверяет подключение: результат виден на той же странице. Не настроенный канал
+        // (нет сервера или пароля) сохраняется без проверки.
         settings.MapGet("/email-channels", (EmailChannelService service, CancellationToken ct) => service.ListAsync(ct));
         settings.MapPost("/email-channels", async (EmailChannelInput input, EmailChannelService service,
             EmailChannelChecker checker, CancellationToken ct) =>
-            await checker.CheckAsync((await service.CreateAsync(input, ct)).Id, ct));
+        {
+            var view = await service.CreateAsync(input, ct);
+            return view.IsConfigured ? await checker.CheckAsync(view.Id, ct) : view;
+        });
         settings.MapPut("/email-channels/{id:guid}", async (Guid id, EmailChannelInput input, EmailChannelService service,
             EmailChannelChecker checker, CancellationToken ct) =>
         {
-            await service.UpdateAsync(id, input, ct);
-            return await checker.CheckAsync(id, ct);
+            var view = await service.UpdateAsync(id, input, ct);
+            return view.IsConfigured ? await checker.CheckAsync(id, ct) : view;
         });
         settings.MapPost("/email-channels/{id:guid}/check", (Guid id, EmailChannelChecker checker, CancellationToken ct) =>
             checker.CheckAsync(id, ct));

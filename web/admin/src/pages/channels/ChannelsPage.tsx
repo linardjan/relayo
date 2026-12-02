@@ -75,7 +75,6 @@ export function ChannelsPage() {
         .filter(Boolean)
         .join(' · '),
     })),
-    // Тикетов из почты пока нет: письма начнут приходить со следующим шагом.
     ...(email.data ?? []).map((c) => ({
       key: `e-${c.id}`,
       to: `/channels/email/${c.id}`,
@@ -83,7 +82,7 @@ export function ChannelsPage() {
       kind: 'email' as const,
       count: 0,
       enabled: c.isEnabled,
-      hint: [c.imap.email, `${t('client.site')}: ${c.siteCode}`, c.lastCheckOk === false ? t('email.checkFailedShort') : null, c.isEnabled ? null : t('telegram.disabled')]
+      hint: [c.imap.email, `${t('client.site')}: ${c.siteCode}`, c.isConfigured ? null : t('email.notConfiguredShort'), c.lastCheckOk === false ? t('email.checkFailedShort') : null, c.isEnabled ? null : t('telegram.disabled')]
         .filter(Boolean)
         .join(' · '),
     })),

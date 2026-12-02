@@ -235,12 +235,15 @@ public sealed class UsedeskImportService(
 
         var emailRows = data.Channels.Where(IsMail).Select(c =>
         {
-            var (_, problem) = UsedeskMapping.EmailChannel(c, Guid.Empty);
-            var details = c.ImapHost is null ? c.IncomingConnection : $"{UsedeskMapping.MailboxAddress(c)} · IMAP {c.ImapHost}:{c.ImapPort} · SMTP {c.SmtpHost}:{c.SmtpPort}";
-            return new UsedeskPreviewRow(c.Id, c.Name, details, c.Deleted, Get(emails, c.Id), problem,
-                c.Deleted
-                    ? ["Deleted in Usedesk: imported disabled for the history"]
-                    : ["Check the connection on the channel page after the import"]);
+            var mapped = UsedeskMapping.EmailChannel(c, Guid.Empty);
+            var address = UsedeskMapping.MailboxAddress(c);
+            var details = c.ImapHost is null
+                ? $"{address} · {c.IncomingConnection}"
+                : $"{address} · IMAP {c.ImapHost}:{c.ImapPort} · SMTP {c.SmtpHost}:{c.SmtpPort}";
+            IReadOnlyList<string> notes = c.Deleted ? ["Deleted in Usedesk: imported disabled for the history"]
+                : mapped.Input is { IsEnabled: true } ? ["Check the connection on the channel page after the import"]
+                : mapped.Notes;
+            return new UsedeskPreviewRow(c.Id, c.Name, details, c.Deleted, Get(emails, c.Id), mapped.Problem, notes);
         }).ToList();
 
         var telegramRows = data.Telegram.Select(t =>
@@ -438,9 +441,9 @@ public sealed class UsedeskImportService(
                     await Run(c.Id, c.Name, async () =>
                     {
                         await EnsureNewAsync(db.EmailChannels.AnyAsync(x => x.UsedeskChannelId == c.Id, ct));
-                        var (input, problem) = UsedeskMapping.EmailChannel(c, siteId);
-                        if (input is null)
-                            throw new DomainException(ErrorCodes.InvalidInput, problem!);
+                        var mapped = UsedeskMapping.EmailChannel(c, siteId);
+                        if (mapped.Input is not { } input)
+                            throw new DomainException(ErrorCodes.InvalidInput, mapped.Problem!);
                         var created = await email.CreateAsync(input, ct);
                         (await db.EmailChannels.SingleAsync(x => x.Id == created.Id, ct)).LinkUsedeskChannel(c.Id);
                         await db.SaveChangesAsync(ct);

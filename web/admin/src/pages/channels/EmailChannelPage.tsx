@@ -24,7 +24,8 @@ const connLabel = { labelCol: { flex: '150px' } }
 /**
  * Почтовый канал. Раскладка повторяет страницу почтового канала в Usedesk: блок «Почта» с общими настройками,
  * блок «Настройка типов соединения» с входящим (IMAP) и исходящим (SMTP) соединениями рядом, внизу «Save» и «Delete».
- * Сохранение сразу проверяет вход на оба сервера. Приём и отправка писем — следующий шаг, о чём сказано на странице.
+ * Сохранение сразу проверяет вход на оба сервера. Выключенный канал можно сохранить без сервера и пароля (так переносятся
+ * ящики из Usedesk без пароля): страница предупреждает, что он не настроен.
  */
 export function EmailChannelPage() {
   const { t } = useTranslation()
@@ -75,7 +76,8 @@ export function EmailChannelPage() {
       saved(c)
       form.setFieldValue(['imap', 'password'], '')
       form.setFieldValue(['smtp', 'password'], '')
-      message[c.lastCheckOk ? 'success' : 'warning'](c.lastCheckOk ? t('email.savedConnected') : t('email.savedNotConnected'))
+      if (!c.isConfigured) message.info(t('email.savedNotConfigured'))
+      else message[c.lastCheckOk ? 'success' : 'warning'](c.lastCheckOk ? t('email.savedConnected') : t('email.savedNotConnected'))
       if (isNew) navigate(`/channels/email/${c.id}`, { replace: true })
     },
     onError: (e) => message.error(errorText(e, t('settings.saveFailed'))),
@@ -152,7 +154,8 @@ export function EmailChannelPage() {
 
         <SectionCard title={t('email.connections')}>
           <Typography.Paragraph type="secondary">{t('email.onlyNewEmails')}</Typography.Paragraph>
-          <Alert type="info" showIcon title={t('email.repliesSoon')} style={{ marginBottom: 16 }} />
+          <Alert type="info" showIcon title={t('email.howItWorks')} style={{ marginBottom: 16 }} />
+          {channel && !channel.isConfigured && <Alert type="warning" showIcon title={t('email.notConfigured')} style={{ marginBottom: 16 }} />}
           <div className="mail-connections">
             <Connection side="imap" title={t('email.incoming')} protocol="IMAP" saved={channel?.imap} />
             <Connection side="smtp" title={t('email.outgoing')} protocol="SMTP" saved={channel?.smtp} />
@@ -179,7 +182,7 @@ export function EmailChannelPage() {
         <SaveBar saving={save.isPending}>
           {channel && (
             <>
-              <Button onClick={() => check.mutate()} loading={check.isPending} disabled={save.isPending}>
+              <Button onClick={() => check.mutate()} loading={check.isPending} disabled={save.isPending || !channel.isConfigured}>
                 {t('ldap.check')}
               </Button>
               <Popconfirm title={t('email.deleteConfirm')} description={t('email.deleteHelp')} onConfirm={() => remove.mutate()}>
@@ -201,6 +204,9 @@ function Connection({ side, title, protocol, saved }: { side: Side; title: React
   const { t } = useTranslation()
   const security = Form.useWatch([side, 'security']) as MailSecurity | undefined
   const email = Form.useWatch([side, 'email']) as string | undefined
+  // Сервер и пароль обязательны только у включённого канала: выключенный можно сохранить не настроенным.
+  const enabled = Form.useWatch('isEnabled') as boolean | undefined
+  const required = [{ required: !!enabled, whitespace: true, message: t('email.requiredToEnable') }]
   return (
     <Card size="small" title={title}>
       <Form.Item {...connLabel} label={t('email.connectionType')} tooltip={t('email.connectionTypeHelp')}>
@@ -220,11 +226,11 @@ function Connection({ side, title, protocol, saved }: { side: Side; title: React
         name={[side, 'password']}
         label={t('email.password')}
         extra={saved?.hasPassword ? t('ldap.passwordKeep') : undefined}
-        rules={saved?.hasPassword ? [] : [{ required: true }]}
+        rules={saved?.hasPassword ? [] : required}
       >
         <Input.Password autoComplete="new-password" placeholder={saved?.hasPassword ? '••••••••' : undefined} />
       </Form.Item>
-      <Form.Item {...connLabel} name={[side, 'host']} label={t('email.server', { protocol })} rules={[{ required: true, whitespace: true }]}>
+      <Form.Item {...connLabel} name={[side, 'host']} label={t('email.server', { protocol })} rules={required}>
         <Input autoComplete="off" placeholder={`${side}.company.com`} />
       </Form.Item>
       <Form.Item

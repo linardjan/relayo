@@ -11,7 +11,7 @@ namespace Relayo.Core.Data.Migrations
         /// <inheritdoc />
         protected override void Up(MigrationBuilder migrationBuilder)
         {
-            // Одна миграция вместо всех прежних (до первого выпуска, 01.12.2026). Значения по умолчанию у
+            // Одна миграция вместо всех прежних (до первого выпуска, 02.12.2026). Значения по умолчанию у
             // whatsapp_channels.mode, .is_connected, tickets.source, .priority, messages.visibility, clients.is_vip и .is_spammer
             // есть только в БД (не в модели): на них рассчитывает массовая запись перенесённой истории.
             migrationBuilder.CreateTable(
@@ -21,11 +21,35 @@ namespace Relayo.Core.Data.Migrations
                     id = table.Column<Guid>(type: "uniqueidentifier", nullable: false),
                     name = table.Column<string>(type: "nvarchar(100)", maxLength: 100, nullable: false),
                     created_at = table.Column<DateTimeOffset>(type: "datetimeoffset", nullable: false),
-                    usedesk_id = table.Column<int>(type: "int", nullable: true)
+                    usedesk_id = table.Column<int>(type: "int", nullable: true),
+                    is_deleted = table.Column<bool>(type: "bit", nullable: false, defaultValue: false)
                 },
                 constraints: table =>
                 {
                     table.PrimaryKey("pk_agent_groups", x => x.id);
+                });
+
+            migrationBuilder.CreateTable(
+                name: "client_companies",
+                columns: table => new
+                {
+                    id = table.Column<Guid>(type: "uniqueidentifier", nullable: false),
+                    name = table.Column<string>(type: "nvarchar(255)", maxLength: 255, nullable: false),
+                    domains = table.Column<string>(type: "nvarchar(max)", nullable: false),
+                    phone = table.Column<string>(type: "nvarchar(255)", maxLength: 255, nullable: true),
+                    country = table.Column<string>(type: "nvarchar(255)", maxLength: 255, nullable: true),
+                    city = table.Column<string>(type: "nvarchar(255)", maxLength: 255, nullable: true),
+                    address = table.Column<string>(type: "nvarchar(255)", maxLength: 255, nullable: true),
+                    note = table.Column<string>(type: "nvarchar(4000)", maxLength: 4000, nullable: true),
+                    is_vip = table.Column<bool>(type: "bit", nullable: false),
+                    avatar_key = table.Column<string>(type: "nvarchar(200)", maxLength: 200, nullable: true, collation: "Latin1_General_100_BIN2"),
+                    usedesk_id = table.Column<int>(type: "int", nullable: true),
+                    created_at = table.Column<DateTimeOffset>(type: "datetimeoffset", nullable: false),
+                    updated_at = table.Column<DateTimeOffset>(type: "datetimeoffset", nullable: false)
+                },
+                constraints: table =>
+                {
+                    table.PrimaryKey("pk_client_companies", x => x.id);
                 });
 
             migrationBuilder.CreateTable(
@@ -34,6 +58,7 @@ namespace Relayo.Core.Data.Migrations
                 {
                     id = table.Column<int>(type: "int", nullable: false),
                     time_zone = table.Column<string>(type: "nvarchar(64)", maxLength: 64, nullable: false),
+                    working_hours = table.Column<string>(type: "nvarchar(max)", nullable: true),
                     updated_at = table.Column<DateTimeOffset>(type: "datetimeoffset", nullable: false)
                 },
                 constraints: table =>
@@ -134,6 +159,29 @@ namespace Relayo.Core.Data.Migrations
                 constraints: table =>
                 {
                     table.PrimaryKey("pk_sites", x => x.id);
+                });
+
+            migrationBuilder.CreateTable(
+                name: "sla_policies",
+                columns: table => new
+                {
+                    id = table.Column<Guid>(type: "uniqueidentifier", nullable: false),
+                    name = table.Column<string>(type: "nvarchar(255)", maxLength: 255, nullable: false),
+                    is_enabled = table.Column<bool>(type: "bit", nullable: false),
+                    is_default = table.Column<bool>(type: "bit", nullable: false),
+                    use_working_hours = table.Column<bool>(type: "bit", nullable: false),
+                    count_notes = table.Column<bool>(type: "bit", nullable: false),
+                    by_assignee = table.Column<bool>(type: "bit", nullable: false),
+                    position = table.Column<int>(type: "int", nullable: false),
+                    is_deleted = table.Column<bool>(type: "bit", nullable: false),
+                    targets = table.Column<string>(type: "nvarchar(max)", nullable: false),
+                    usedesk_id = table.Column<int>(type: "int", nullable: true),
+                    created_at = table.Column<DateTimeOffset>(type: "datetimeoffset", nullable: false),
+                    updated_at = table.Column<DateTimeOffset>(type: "datetimeoffset", nullable: false)
+                },
+                constraints: table =>
+                {
+                    table.PrimaryKey("pk_sla_policies", x => x.id);
                 });
 
             migrationBuilder.CreateTable(
@@ -250,11 +298,18 @@ namespace Relayo.Core.Data.Migrations
                     note = table.Column<string>(type: "nvarchar(4000)", maxLength: 4000, nullable: true),
                     avatar_key = table.Column<string>(type: "nvarchar(200)", maxLength: 200, nullable: true, collation: "Latin1_General_100_BIN2"),
                     created_at = table.Column<DateTimeOffset>(type: "datetimeoffset", nullable: false),
+                    company_id = table.Column<Guid>(type: "uniqueidentifier", nullable: true),
                     usedesk_id = table.Column<long>(type: "bigint", nullable: true)
                 },
                 constraints: table =>
                 {
                     table.PrimaryKey("pk_clients", x => x.id);
+                    table.ForeignKey(
+                        name: "fk_clients_client_companies_company_id",
+                        column: x => x.company_id,
+                        principalTable: "client_companies",
+                        principalColumn: "id",
+                        onDelete: ReferentialAction.SetNull);
                     table.ForeignKey(
                         name: "fk_clients_sites_site_id",
                         column: x => x.site_id,
@@ -276,6 +331,10 @@ namespace Relayo.Core.Data.Migrations
                     last_check_at = table.Column<DateTimeOffset>(type: "datetimeoffset", nullable: true),
                     last_check_ok = table.Column<bool>(type: "bit", nullable: true),
                     last_check_message = table.Column<string>(type: "nvarchar(1000)", maxLength: 1000, nullable: true),
+                    imap_uid_validity = table.Column<long>(type: "bigint", nullable: true),
+                    imap_last_uid = table.Column<long>(type: "bigint", nullable: true),
+                    last_poll_at = table.Column<DateTimeOffset>(type: "datetimeoffset", nullable: true),
+                    last_poll_error = table.Column<string>(type: "nvarchar(1000)", maxLength: 1000, nullable: true),
                     created_at = table.Column<DateTimeOffset>(type: "datetimeoffset", nullable: false),
                     usedesk_channel_id = table.Column<int>(type: "int", nullable: true),
                     imap_email = table.Column<string>(type: "nvarchar(320)", maxLength: 320, nullable: false),
@@ -526,7 +585,9 @@ namespace Relayo.Core.Data.Migrations
                     source_channel = table.Column<string>(type: "nvarchar(50)", maxLength: 50, nullable: true),
                     group_id = table.Column<Guid>(type: "uniqueidentifier", nullable: true),
                     priority = table.Column<string>(type: "nvarchar(16)", maxLength: 16, nullable: false, defaultValue: "Medium"),
-                    reminder_at = table.Column<DateTimeOffset>(type: "datetimeoffset", nullable: true)
+                    reminder_at = table.Column<DateTimeOffset>(type: "datetimeoffset", nullable: true),
+                    sla_policy_id = table.Column<Guid>(type: "uniqueidentifier", nullable: true),
+                    sla_started_at = table.Column<DateTimeOffset>(type: "datetimeoffset", nullable: true)
                 },
                 constraints: table =>
                 {
@@ -650,6 +711,35 @@ namespace Relayo.Core.Data.Migrations
                 });
 
             migrationBuilder.CreateTable(
+                name: "agent_notifications",
+                columns: table => new
+                {
+                    id = table.Column<Guid>(type: "uniqueidentifier", nullable: false),
+                    user_id = table.Column<Guid>(type: "uniqueidentifier", nullable: false),
+                    ticket_id = table.Column<Guid>(type: "uniqueidentifier", nullable: true),
+                    text = table.Column<string>(type: "nvarchar(4000)", maxLength: 4000, nullable: false),
+                    source = table.Column<string>(type: "nvarchar(255)", maxLength: 255, nullable: true),
+                    created_at = table.Column<DateTimeOffset>(type: "datetimeoffset", nullable: false),
+                    read_at = table.Column<DateTimeOffset>(type: "datetimeoffset", nullable: true)
+                },
+                constraints: table =>
+                {
+                    table.PrimaryKey("pk_agent_notifications", x => x.id);
+                    table.ForeignKey(
+                        name: "fk_agent_notifications_tickets_ticket_id",
+                        column: x => x.ticket_id,
+                        principalTable: "tickets",
+                        principalColumn: "id",
+                        onDelete: ReferentialAction.Cascade);
+                    table.ForeignKey(
+                        name: "fk_agent_notifications_users_user_id",
+                        column: x => x.user_id,
+                        principalTable: "users",
+                        principalColumn: "id",
+                        onDelete: ReferentialAction.Cascade);
+                });
+
+            migrationBuilder.CreateTable(
                 name: "chats",
                 columns: table => new
                 {
@@ -680,6 +770,43 @@ namespace Relayo.Core.Data.Migrations
                 });
 
             migrationBuilder.CreateTable(
+                name: "email_messages",
+                columns: table => new
+                {
+                    id = table.Column<Guid>(type: "uniqueidentifier", nullable: false),
+                    channel_id = table.Column<Guid>(type: "uniqueidentifier", nullable: false),
+                    ticket_id = table.Column<Guid>(type: "uniqueidentifier", nullable: false),
+                    message_id = table.Column<Guid>(type: "uniqueidentifier", nullable: true),
+                    direction = table.Column<string>(type: "nvarchar(16)", maxLength: 16, nullable: false),
+                    header_message_id = table.Column<string>(type: "nvarchar(998)", maxLength: 998, nullable: false),
+                    header_hash = table.Column<string>(type: "nchar(64)", fixedLength: true, maxLength: 64, nullable: false, collation: "Latin1_General_100_BIN2"),
+                    in_reply_to = table.Column<string>(type: "nvarchar(998)", maxLength: 998, nullable: true),
+                    references = table.Column<string>(type: "nvarchar(max)", nullable: true),
+                    from = table.Column<string>(type: "nvarchar(4000)", maxLength: 4000, nullable: false),
+                    to = table.Column<string>(type: "nvarchar(4000)", maxLength: 4000, nullable: true),
+                    cc = table.Column<string>(type: "nvarchar(4000)", maxLength: 4000, nullable: true),
+                    subject = table.Column<string>(type: "nvarchar(998)", maxLength: 998, nullable: true),
+                    html = table.Column<string>(type: "nvarchar(max)", nullable: true),
+                    created_at = table.Column<DateTimeOffset>(type: "datetimeoffset", nullable: false)
+                },
+                constraints: table =>
+                {
+                    table.PrimaryKey("pk_email_messages", x => x.id);
+                    table.ForeignKey(
+                        name: "fk_email_messages_email_channels_channel_id",
+                        column: x => x.channel_id,
+                        principalTable: "email_channels",
+                        principalColumn: "id",
+                        onDelete: ReferentialAction.Restrict);
+                    table.ForeignKey(
+                        name: "fk_email_messages_tickets_ticket_id",
+                        column: x => x.ticket_id,
+                        principalTable: "tickets",
+                        principalColumn: "id",
+                        onDelete: ReferentialAction.Cascade);
+                });
+
+            migrationBuilder.CreateTable(
                 name: "ticket_field_values",
                 columns: table => new
                 {
@@ -705,6 +832,61 @@ namespace Relayo.Core.Data.Migrations
                         onDelete: ReferentialAction.Cascade);
                     table.ForeignKey(
                         name: "fk_ticket_field_values_tickets_ticket_id",
+                        column: x => x.ticket_id,
+                        principalTable: "tickets",
+                        principalColumn: "id",
+                        onDelete: ReferentialAction.Cascade);
+                });
+
+            migrationBuilder.CreateTable(
+                name: "ticket_sla_results",
+                columns: table => new
+                {
+                    id = table.Column<Guid>(type: "uniqueidentifier", nullable: false),
+                    ticket_id = table.Column<Guid>(type: "uniqueidentifier", nullable: false),
+                    metric = table.Column<string>(type: "nvarchar(16)", maxLength: 16, nullable: false),
+                    policy_id = table.Column<Guid>(type: "uniqueidentifier", nullable: true),
+                    target_seconds = table.Column<int>(type: "int", nullable: false),
+                    started_at = table.Column<DateTimeOffset>(type: "datetimeoffset", nullable: false),
+                    completed_at = table.Column<DateTimeOffset>(type: "datetimeoffset", nullable: false),
+                    elapsed_seconds = table.Column<int>(type: "int", nullable: false),
+                    success = table.Column<bool>(type: "bit", nullable: false),
+                    operator_id = table.Column<Guid>(type: "uniqueidentifier", nullable: true),
+                    group_id = table.Column<Guid>(type: "uniqueidentifier", nullable: true),
+                    message_id = table.Column<Guid>(type: "uniqueidentifier", nullable: true),
+                    usedesk_id = table.Column<int>(type: "int", nullable: true)
+                },
+                constraints: table =>
+                {
+                    table.PrimaryKey("pk_ticket_sla_results", x => x.id);
+                    table.ForeignKey(
+                        name: "fk_ticket_sla_results_tickets_ticket_id",
+                        column: x => x.ticket_id,
+                        principalTable: "tickets",
+                        principalColumn: "id",
+                        onDelete: ReferentialAction.Cascade);
+                });
+
+            migrationBuilder.CreateTable(
+                name: "ticket_sla_timers",
+                columns: table => new
+                {
+                    id = table.Column<Guid>(type: "uniqueidentifier", nullable: false),
+                    ticket_id = table.Column<Guid>(type: "uniqueidentifier", nullable: false),
+                    metric = table.Column<string>(type: "nvarchar(16)", maxLength: 16, nullable: false),
+                    policy_id = table.Column<Guid>(type: "uniqueidentifier", nullable: false),
+                    target_seconds = table.Column<int>(type: "int", nullable: false),
+                    started_at = table.Column<DateTimeOffset>(type: "datetimeoffset", nullable: false),
+                    due_at = table.Column<DateTimeOffset>(type: "datetimeoffset", nullable: false),
+                    paused_at = table.Column<DateTimeOffset>(type: "datetimeoffset", nullable: true),
+                    paused_seconds = table.Column<int>(type: "int", nullable: false),
+                    message_id = table.Column<Guid>(type: "uniqueidentifier", nullable: true)
+                },
+                constraints: table =>
+                {
+                    table.PrimaryKey("pk_ticket_sla_timers", x => x.id);
+                    table.ForeignKey(
+                        name: "fk_ticket_sla_timers_tickets_ticket_id",
                         column: x => x.ticket_id,
                         principalTable: "tickets",
                         principalColumn: "id",
@@ -835,6 +1017,21 @@ namespace Relayo.Core.Data.Migrations
                 filter: "usedesk_id IS NOT NULL");
 
             migrationBuilder.CreateIndex(
+                name: "ix_agent_notifications_ticket_id",
+                table: "agent_notifications",
+                column: "ticket_id");
+
+            migrationBuilder.CreateIndex(
+                name: "ix_agent_notifications_user_id_created_at",
+                table: "agent_notifications",
+                columns: new[] { "user_id", "created_at" });
+
+            migrationBuilder.CreateIndex(
+                name: "ix_agent_notifications_user_id_read_at",
+                table: "agent_notifications",
+                columns: new[] { "user_id", "read_at" });
+
+            migrationBuilder.CreateIndex(
                 name: "ix_attachments_chat_id_created_at",
                 table: "attachments",
                 columns: new[] { "chat_id", "created_at" });
@@ -883,6 +1080,18 @@ namespace Relayo.Core.Data.Migrations
                 filter: "usedesk_id IS NOT NULL");
 
             migrationBuilder.CreateIndex(
+                name: "ix_client_companies_name",
+                table: "client_companies",
+                column: "name");
+
+            migrationBuilder.CreateIndex(
+                name: "ix_client_companies_usedesk_id",
+                table: "client_companies",
+                column: "usedesk_id",
+                unique: true,
+                filter: "usedesk_id IS NOT NULL");
+
+            migrationBuilder.CreateIndex(
                 name: "ix_client_identities_client_id",
                 table: "client_identities",
                 column: "client_id");
@@ -897,6 +1106,11 @@ namespace Relayo.Core.Data.Migrations
                 table: "client_identities",
                 columns: new[] { "type", "external_id" },
                 unique: true);
+
+            migrationBuilder.CreateIndex(
+                name: "ix_clients_company_id",
+                table: "clients",
+                column: "company_id");
 
             migrationBuilder.CreateIndex(
                 name: "ix_clients_site_id_external_client_id",
@@ -923,6 +1137,27 @@ namespace Relayo.Core.Data.Migrations
                 column: "usedesk_channel_id",
                 unique: true,
                 filter: "usedesk_channel_id IS NOT NULL");
+
+            migrationBuilder.CreateIndex(
+                name: "ix_email_messages_channel_id_header_hash",
+                table: "email_messages",
+                columns: new[] { "channel_id", "header_hash" },
+                unique: true);
+
+            migrationBuilder.CreateIndex(
+                name: "ix_email_messages_header_hash",
+                table: "email_messages",
+                column: "header_hash");
+
+            migrationBuilder.CreateIndex(
+                name: "ix_email_messages_message_id",
+                table: "email_messages",
+                column: "message_id");
+
+            migrationBuilder.CreateIndex(
+                name: "ix_email_messages_ticket_id",
+                table: "email_messages",
+                column: "ticket_id");
 
             migrationBuilder.CreateIndex(
                 name: "ix_messages_chat_id_created_at",
@@ -1017,6 +1252,13 @@ namespace Relayo.Core.Data.Migrations
                 unique: true);
 
             migrationBuilder.CreateIndex(
+                name: "ix_sla_policies_usedesk_id",
+                table: "sla_policies",
+                column: "usedesk_id",
+                unique: true,
+                filter: "usedesk_id IS NOT NULL");
+
+            migrationBuilder.CreateIndex(
                 name: "ix_tags_name",
                 table: "tags",
                 column: "name",
@@ -1084,6 +1326,39 @@ namespace Relayo.Core.Data.Migrations
                 column: "usedesk_id",
                 unique: true,
                 filter: "usedesk_id IS NOT NULL");
+
+            migrationBuilder.CreateIndex(
+                name: "ix_ticket_sla_results_completed_at_metric",
+                table: "ticket_sla_results",
+                columns: new[] { "completed_at", "metric" });
+
+            migrationBuilder.CreateIndex(
+                name: "ix_ticket_sla_results_ticket_id_completed_at",
+                table: "ticket_sla_results",
+                columns: new[] { "ticket_id", "completed_at" });
+
+            migrationBuilder.CreateIndex(
+                name: "ix_ticket_sla_results_usedesk_id",
+                table: "ticket_sla_results",
+                column: "usedesk_id",
+                unique: true,
+                filter: "usedesk_id IS NOT NULL");
+
+            migrationBuilder.CreateIndex(
+                name: "ix_ticket_sla_timers_due_at",
+                table: "ticket_sla_timers",
+                column: "due_at");
+
+            migrationBuilder.CreateIndex(
+                name: "ix_ticket_sla_timers_policy_id",
+                table: "ticket_sla_timers",
+                column: "policy_id");
+
+            migrationBuilder.CreateIndex(
+                name: "ix_ticket_sla_timers_ticket_id_metric",
+                table: "ticket_sla_timers",
+                columns: new[] { "ticket_id", "metric" },
+                unique: true);
 
             migrationBuilder.CreateIndex(
                 name: "ix_ticket_tags_tag_id_ticket_id",
@@ -1213,6 +1488,9 @@ namespace Relayo.Core.Data.Migrations
         protected override void Down(MigrationBuilder migrationBuilder)
         {
             migrationBuilder.DropTable(
+                name: "agent_notifications");
+
+            migrationBuilder.DropTable(
                 name: "attachments");
 
             migrationBuilder.DropTable(
@@ -1222,7 +1500,7 @@ namespace Relayo.Core.Data.Migrations
                 name: "company_settings");
 
             migrationBuilder.DropTable(
-                name: "email_channels");
+                name: "email_messages");
 
             migrationBuilder.DropTable(
                 name: "ldap_settings");
@@ -1248,7 +1526,16 @@ namespace Relayo.Core.Data.Migrations
                 name: "site_keys");
 
             migrationBuilder.DropTable(
+                name: "sla_policies");
+
+            migrationBuilder.DropTable(
                 name: "ticket_field_values");
+
+            migrationBuilder.DropTable(
+                name: "ticket_sla_results");
+
+            migrationBuilder.DropTable(
+                name: "ticket_sla_timers");
 
             migrationBuilder.DropTable(
                 name: "ticket_tags");
@@ -1261,6 +1548,9 @@ namespace Relayo.Core.Data.Migrations
 
             migrationBuilder.DropTable(
                 name: "widget_versions");
+
+            migrationBuilder.DropTable(
+                name: "email_channels");
 
             migrationBuilder.DropTable(
                 name: "chats");
@@ -1300,6 +1590,9 @@ namespace Relayo.Core.Data.Migrations
 
             migrationBuilder.DropTable(
                 name: "clients");
+
+            migrationBuilder.DropTable(
+                name: "client_companies");
 
             migrationBuilder.DropTable(
                 name: "sites");

@@ -112,6 +112,7 @@ builder.Services.AddSingleton<WhatsAppGateway>();
 builder.Services.AddScoped<Relayo.Internal.Channels.Email.EmailChannelChecker>();
 // Приём писем: чтение ящиков включённых почтовых каналов.
 builder.Services.AddHostedService<Relayo.Internal.Channels.Email.EmailPollingService>();
+builder.Services.AddScoped<Relayo.Internal.Channels.Email.EmailOutbox>();
 // Временный импорт из Usedesk (MySQL): подключение задаётся в админке.
 builder.Services.AddSingleton<Relayo.Internal.Usedesk.UsedeskSource>();
 builder.Services.AddScoped<Relayo.Internal.Usedesk.UsedeskImportService>();
@@ -148,6 +149,12 @@ builder.Host.UseWolverine(opts =>
     // Исходящие в Telegram: durable-очередь в БД, лимиты Telegram соблюдает обработчик.
     opts.PublishMessage<SendTelegramMessage>().ToLocalQueue(TelegramOutbox.QueueName);
     opts.LocalQueue(TelegramOutbox.QueueName).UseDurableInbox().MaximumParallelMessages(16);
+
+    // Исходящие письма: durable; сеть и ответы 4xx — повтор с растущей паузой, затем очередь ошибок.
+    opts.PublishMessage<Relayo.Internal.Channels.Email.SendEmailMessage>().ToLocalQueue(Relayo.Internal.Channels.Email.EmailOutbox.QueueName);
+    opts.LocalQueue(Relayo.Internal.Channels.Email.EmailOutbox.QueueName).UseDurableInbox().MaximumParallelMessages(4);
+    opts.OnException<Relayo.Internal.Channels.Email.EmailRetryException>().RetryWithCooldown(TimeSpan.FromSeconds(10), TimeSpan.FromMinutes(1),
+        TimeSpan.FromMinutes(5), TimeSpan.FromMinutes(15), TimeSpan.FromMinutes(30), TimeSpan.FromHours(1));
 
     // Исходящие в WhatsApp: по одному сообщению за раз — быстрая отправка похожа на спам, и WhatsApp блокирует номер.
     // Шлюз недоступен или номер не подключён — повтор с растущей паузой, затем очередь ошибок.
