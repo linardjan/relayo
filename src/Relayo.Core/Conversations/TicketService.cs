@@ -60,7 +60,8 @@ public sealed record TicketFilter(
     DateTimeOffset? UpdatedTo = null,
     IReadOnlyList<TicketPriority>? Priorities = null,
     IReadOnlyList<Guid>? TagIds = null,
-    bool SlaBreached = false);
+    bool SlaBreached = false,
+    Guid? CompanyId = null);
 
 public sealed record TicketPage(IReadOnlyList<TicketSummary> Items, int Total);
 
@@ -164,6 +165,9 @@ public sealed class TicketService(RelayoDbContext db, WidgetConversationService 
             q = q.Where(s => s.SiteId == siteId);
         if (f.ClientId is { } clientId)
             q = q.Where(s => s.ClientId == clientId);
+        // Запросы компании — запросы её клиентов.
+        if (f.CompanyId is { } companyId)
+            q = q.Where(s => db.Clients.Any(c => c.Id == s.ClientId && c.CompanyId == companyId));
         if (f.CreatedFrom is { } cf)
             q = q.Where(s => s.Ticket.CreatedAt >= cf);
         if (f.CreatedTo is { } ctTo)

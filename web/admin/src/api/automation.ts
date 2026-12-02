@@ -79,7 +79,7 @@ export const rulesApi = {
 
 // Справочник событий, условий и действий. Совпадает с RuleCatalog на сервере.
 export type ValueKind =
-  | 'None' | 'Text' | 'ChannelType' | 'Channel' | 'Site' | 'Status' | 'User' | 'Boolean' | 'Group' | 'TicketField' | 'Agents' | 'Http'
+  | 'None' | 'Text' | 'ChannelType' | 'Channel' | 'Site' | 'Status' | 'User' | 'Boolean' | 'Group' | 'TicketField' | 'Agents' | 'Http' | 'Company'
   | 'Priority' | 'Reminder' | 'Tag' | 'MessageAuthor' | 'SlaPolicy'
 
 /** Кто написал последнее сообщение, видное клиенту. */
@@ -134,6 +134,9 @@ export const conditionFields: { field: string; operators: string[]; value: Value
   { field: 'group', operators: equality, value: 'Group' },
   { field: 'priority', operators: equality, value: 'Priority' },
   { field: 'has_reminder', operators: ['eq'], value: 'Boolean' },
+  // Статус «в сети», как у распределения: исполнитель; кто-то из групп и сотрудников (eq) или никто (neq).
+  { field: 'assignee_online', operators: ['eq'], value: 'Boolean' },
+  { field: 'agents_online', operators: ['eq', 'neq'], value: 'Agents' },
   { field: 'tag', operators: equality, value: 'Tag' },
   { field: 'tag_name', operators: ['contains', 'not_contains'], value: 'Text' },
   { field: 'last_message_from', operators: equality, value: 'MessageAuthor' },
@@ -152,6 +155,7 @@ export const actionTypes: { type: string; value: ValueKind }[] = [
   { type: 'close_ticket', value: 'None' },
   { type: 'add_note', value: 'Text' },
   { type: 'notify_assignee', value: 'Text' },
+  { type: 'set_company', value: 'Company' },
   { type: 'set_vip', value: 'Boolean' },
   { type: 'assign_least_busy', value: 'Agents' },
   { type: 'assign_round_robin', value: 'Agents' },

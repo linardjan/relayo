@@ -21,6 +21,8 @@ export interface ClientSummary {
   isSpammer: boolean
   /** Временная ссылка на картинку (закрытый бакет). */
   avatarUrl: string | null
+  companyId: string | null
+  companyName: string | null
 }
 
 /** Карточка клиента, которую заполняют сотрудники. Пустая строка — «не указано». */
@@ -31,6 +33,8 @@ export interface ClientProfileInput {
   note: string | null
   isVip: boolean
   isSpammer: boolean
+  /** Компания клиента; null — без компании. */
+  companyId: string | null
 }
 
 export interface ClientDetails {
@@ -56,6 +60,8 @@ export interface ClientDetails {
 export interface ClientQuery {
   search: string
   siteId?: string
+  /** Клиенты компании («Ещё…» в списке компаний). */
+  companyId?: string
   anonymous: boolean
   page: number
   pageSize: number
@@ -66,6 +72,7 @@ export const clientsApi = {
     const params = new URLSearchParams({ page: String(q.page), pageSize: String(q.pageSize), anonymous: String(q.anonymous) })
     if (q.search) params.set('search', q.search)
     if (q.siteId) params.set('siteId', q.siteId)
+    if (q.companyId) params.set('companyId', q.companyId)
     return api<{ items: ClientSummary[]; total: number }>(`/api/clients?${params}`)
   },
   get: (id: string) => api<ClientDetails>(`/api/clients/${id}`),

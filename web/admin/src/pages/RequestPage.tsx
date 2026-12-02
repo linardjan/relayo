@@ -16,7 +16,7 @@ import { AliasModal } from '../inbox/AliasModal'
 import { Composer, MessageAttachments, MessageButtons } from '../inbox/Conversation'
 import { ChannelIcon, PersonAvatar } from '../inbox/visuals'
 import { statusColor } from '../inbox/status'
-import { PageHeader, SoonTag } from '../layout/Page'
+import { PageHeader } from '../layout/Page'
 import { errorText } from '../settings/errors'
 import { formatDateTime } from '../format'
 import { REQUEST_ORDER_KEY, RelativeDate } from './RequestsPage'
@@ -227,7 +227,13 @@ export function RequestPage() {
             </div>
             {c?.isSpammer && <Tag color="red">{t('clients.spammer')}</Tag>}
             <div className="request-profile-meta">
-              <Typography.Text type="secondary">{t('clients.company')}</Typography.Text> <SoonTag />
+              {c?.companyId ? (
+                <div>
+                  <Link to={`/companies/${c.companyId}`}>{c.companyName}</Link>
+                </div>
+              ) : (
+                <Typography.Text type="secondary">{t('clients.companyNone')}</Typography.Text>
+              )}
               {c?.position && <div>{c.position}</div>}
               <div>
                 {details.data.client.siteCode}

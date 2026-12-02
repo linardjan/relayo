@@ -28,6 +28,8 @@ public enum RuleValueKind
     MessageAuthor,
     /// <summary>Политика SLA (<see cref="Sla.SlaPolicy"/>): id.</summary>
     SlaPolicy,
+    /// <summary>Компания клиента (<see cref="Clients.ClientCompany"/>): id или «none» — без компании.</summary>
+    Company,
 }
 
 public sealed record RuleTriggerType(string Type, bool HasMinutes);
@@ -108,6 +110,9 @@ public static class RuleCatalog
         new("group", Equality, RuleValueKind.Group),
         new("priority", Equality, RuleValueKind.Priority),
         new("has_reminder", ["eq"], RuleValueKind.Boolean),
+        // Статус «в сети» (как у распределения): исполнитель тикета; кто-то из групп и сотрудников (eq) или никто (neq).
+        new("assignee_online", ["eq"], RuleValueKind.Boolean),
+        new("agents_online", Equality, RuleValueKind.Agents),
         // «eq» — тег у тикета есть, «neq» — нет.
         new("tag", Equality, RuleValueKind.Tag),
         // Имя одного из тегов тикета содержит текст / ни одно не содержит.
@@ -133,6 +138,8 @@ public static class RuleCatalog
         new("add_note", RuleValueKind.Text),
         // Уведомление исполнителю в админке (колокольчик), user_message в Usedesk. Нет исполнителя — не отправляется.
         new("notify_assignee", RuleValueKind.Text),
+        // Компания клиента тикета (update_company в Usedesk); «none» — убрать из компании.
+        new("set_company", RuleValueKind.Company),
         new("set_vip", RuleValueKind.Boolean),
         // Распределение среди тех, кто в сети: наименее загруженному (меньше открытых тикетов) или следующему по кругу.
         new("assign_least_busy", RuleValueKind.Agents),

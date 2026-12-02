@@ -103,6 +103,9 @@ internal sealed class ClientConfiguration : IEntityTypeConfiguration<Client>
         // становится несколькими клиентами Relayo (docs/usedesk-migration.md, 2.10). Уникальна пара.
         b.HasIndex(c => new { c.UsedeskId, c.SiteId }).IsUnique().HasFilter("usedesk_id IS NOT NULL");
         b.HasOne<Site>().WithMany().HasForeignKey(c => c.SiteId).OnDelete(DeleteBehavior.Restrict);
+        // Компания удалена — клиенты остаются без компании.
+        b.HasOne<ClientCompany>().WithMany().HasForeignKey(c => c.CompanyId).OnDelete(DeleteBehavior.SetNull);
+        b.HasIndex(c => c.CompanyId);
     }
 }
 
@@ -497,5 +500,24 @@ internal sealed class AgentNotificationConfiguration : IEntityTypeConfiguration<
         b.HasIndex(n => new { n.UserId, n.ReadAt });
         b.HasOne<Users.User>().WithMany().HasForeignKey(n => n.UserId).OnDelete(DeleteBehavior.Cascade);
         b.HasOne<Ticket>().WithMany().HasForeignKey(n => n.TicketId).OnDelete(DeleteBehavior.Cascade);
+    }
+}
+
+internal sealed class ClientCompanyConfiguration : IEntityTypeConfiguration<ClientCompany>
+{
+    public void Configure(EntityTypeBuilder<ClientCompany> b)
+    {
+        b.HasKey(c => c.Id);
+        b.Property(c => c.Name).HasMaxLength(ClientCompany.NameMaxLength);
+        b.Property(c => c.Domains).HasConversion(JsonValue<List<string>>.Converter!, JsonValue<List<string>>.Comparer!)
+            .HasColumnType("nvarchar(max)");
+        b.Property(c => c.Phone).HasMaxLength(ClientCompany.FieldMaxLength);
+        b.Property(c => c.Country).HasMaxLength(ClientCompany.FieldMaxLength);
+        b.Property(c => c.City).HasMaxLength(ClientCompany.FieldMaxLength);
+        b.Property(c => c.Address).HasMaxLength(ClientCompany.FieldMaxLength);
+        b.Property(c => c.Note).HasMaxLength(ClientCompany.NoteMaxLength);
+        b.Property(c => c.AvatarKey).HasMaxLength(Client.AvatarKeyMaxLength).IsCaseSensitive();
+        b.HasIndex(c => c.Name);
+        b.HasIndex(c => c.UsedeskId).IsUnique().HasFilter("usedesk_id IS NOT NULL");
     }
 }

@@ -195,3 +195,19 @@ INSERT INTO trigger_actions (trigger_id, action, value, post_body) VALUES
   (314, 'create_private_comment', 'Скоро нарушение SLA', NULL),
   (315, 'update_sla_policy', '{"sla_policy_id":1,"sla_slot_id":null}', NULL),
   (316, 'create_private_comment', 'Не сработает', NULL);
+
+-- Компании клиентов: 22 — с адресом (PHP serialize, «США» — 6 байт), доменами и аватаром; 23 — пустой адрес;
+-- 24 — чужой компании. Клиенты 1–3 — в компании 22 (счётчик в предпросмотре). Правило 317 ставит компанию 22.
+INSERT INTO client_companies (id, name, note, domains, phone, address, vip, company_id, avatar) VALUES
+  (22, 'Alpha Company', 'Ключевой партнёр', 'alpha.example, @mail.alpha.example', '+1 555 0100',
+   'a:3:{s:7:"country";s:6:"США";s:4:"city";s:8:"New-York";s:7:"address";s:0:"";}', 1, 7, '/storage/companies/22.png'),
+  (23, 'Beta Group', NULL, NULL, NULL, 'a:3:{s:7:"country";s:0:"";s:4:"city";s:0:"";s:7:"address";s:0:"";}', 0, 7, NULL),
+  (24, 'Чужая компания', NULL, NULL, NULL, NULL, 0, 8, NULL);
+INSERT INTO clients (id, name, company_id, client_company_id) VALUES
+  (9001, 'Client A', 7, 22), (9002, 'Client B', 7, 22), (9003, 'Client C', 7, 22), (9004, 'Client D', 7, NULL);
+INSERT INTO triggers (id, company_id, name, description, enabled, manual_starting, position, use_word_forms, ignore_html, is_time_based, deleted) VALUES
+  (317, 7, 'Клиенты Alpha', NULL, 1, 0, 14, 0, 1, 0, 0);
+INSERT INTO trigger_targets (trigger_id, `boolean`, target, `condition`, value, new_value) VALUES
+  (317, 'and', 'message_from_client', NULL, NULL, NULL);
+INSERT INTO trigger_actions (trigger_id, action, value, post_body) VALUES
+  (317, 'update_company', '22', NULL);

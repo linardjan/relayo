@@ -138,10 +138,18 @@ public sealed record UsedeskSlaTarget(int Id, string? Metric, string? Priority, 
 public sealed record UsedeskSlaPolicy(int Id, string Name, bool Enabled, bool IsDefault, bool Deleted, bool UseWorkTime,
     bool CountPrivateComments, bool ByAssignee, int Sort, int? ChannelId, IReadOnlyList<UsedeskSlaTarget> Targets);
 
+/// <summary>
+/// Компания клиентов Usedesk (client_companies). <paramref name="Address"/> — PHP serialize() {country, city, address};
+/// <paramref name="ClientCount"/> — сколько клиентов в ней в Usedesk.
+/// </summary>
+public sealed record UsedeskCompany(int Id, string Name, string? Note, string? Domains, string? Phone, string? Address, bool Vip,
+    string? Avatar, int ClientCount = 0);
+
 /// <summary>Всё, что импорт настроек читает из Usedesk: записей немного, читаются разом.</summary>
 /// <param name="Rules">null — таблиц правил в базе нет.</param>
 /// <param name="Fields">null — таблиц доп. полей в базе нет.</param>
 /// <param name="Sla">null — таблиц SLA в базе нет.</param>
+/// <param name="Companies">null — таблицы компаний клиентов в базе нет.</param>
 public sealed record UsedeskSnapshot(
     IReadOnlyList<UsedeskUser> Users,
     IReadOnlyList<UsedeskChannel> Channels,
@@ -153,7 +161,8 @@ public sealed record UsedeskSnapshot(
     IReadOnlyList<UsedeskGroup> Groups,
     IReadOnlyList<UsedeskTrigger>? Rules = null,
     IReadOnlyList<UsedeskField>? Fields = null,
-    IReadOnlyList<UsedeskSlaPolicy>? Sla = null);
+    IReadOnlyList<UsedeskSlaPolicy>? Sla = null,
+    IReadOnlyList<UsedeskCompany>? Companies = null);
 
 public sealed record UsedeskLogin(string Host, int Port, string Database, string Username, string Password, int CompanyId);
 
@@ -276,8 +285,10 @@ public sealed class UsedeskSource
         var rules = await ReadRulesAsync(db, company, ct);
         var fields = await ReadFieldsAsync(db, company, ct);
         var sla = await ReadSlaAsync(db, company, ct);
+        var companies = await ReadCompaniesAsync(db, company, ct);
 
-        return new UsedeskSnapshot(users, channels, telegram, pact, widgets, messengers, guidTableFound, groups, rules, fields, sla);
+        return new UsedeskSnapshot(users, channels, telegram, pact, widgets, messengers, guidTableFound, groups, rules, fields, sla,
+            companies);
     }
 
     /// <summary>
@@ -315,6 +326,28 @@ public sealed class UsedeskSource
 
             return fields.Select(f => new UsedeskField(f.Id, f.Name, f.Type, f.Parent, f.Required, f.Active, f.Hidden, f.AddTag,
                 f.Mask, f.Api, f.Sort, options[f.Id].ToList(), conditions[f.Id].ToList(), f.Deleted)).ToList();
+        }
+        catch (MySqlException ex) when (ex.Number == TableNotFound)
+        {
+            return null;
+        }
+    }
+
+    /// <summary>Компании клиентов нашей компании по имени; null — таблицы нет.</summary>
+    private static async Task<List<UsedeskCompany>?> ReadCompaniesAsync(MySqlConnection db, int company, CancellationToken ct)
+    {
+        try
+        {
+            var clients = (await ListAsync(db, """
+                SELECT client_company_id, COUNT(*) AS clients FROM clients
+                WHERE company_id = @company AND client_company_id IS NOT NULL GROUP BY client_company_id
+                """, company, r => (Id: Int(r, "client_company_id"), Count: Int(r, "clients")), ct))
+                .ToDictionary(x => x.Id, x => x.Count);
+            return await ListAsync(db, """
+                SELECT id, name, note, domains, phone, address, vip, avatar
+                FROM client_companies WHERE company_id = @company ORDER BY name, id
+                """, company, r => new UsedeskCompany(Int(r, "id"), Str(r, "name") ?? "", Str(r, "note"), Str(r, "domains"),
+                Str(r, "phone"), Str(r, "address"), Bool(r, "vip"), Str(r, "avatar"), clients.GetValueOrDefault(Int(r, "id"))), ct);
         }
         catch (MySqlException ex) when (ex.Number == TableNotFound)
         {

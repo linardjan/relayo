@@ -51,6 +51,36 @@
     "security": "Security",
     "usedeskImport": "Import from Usedesk"
   },
+  "companies": {
+    "create": "Create company",
+    "edit": "Edit company",
+    "search": "Search",
+    "searchTickets": "Search",
+    "empty": "No companies yet",
+    "notFound": "Company not found",
+    "tickets": "Requests",
+    "clients": "Clients",
+    "client": "Client",
+    "noTickets": "No requests",
+    "noClients": "No clients",
+    "more": "More…",
+    "name": "Name",
+    "domains": "Domains",
+    "domainsHelp": "Email domains of the company, like example.com: press Enter after each one.",
+    "phone": "Phone",
+    "address": "Address",
+    "country": "Country",
+    "city": "City",
+    "tags": "Tags",
+    "note": "Note",
+    "avatar": "Avatar",
+    "avatarSaveFirst": "Save the company first, then upload an image.",
+    "uploadAvatar": "Choose an image",
+    "delete": "Delete",
+    "deleteConfirm": "Delete the company?",
+    "deleteHelp": "Its clients stay, without a company.",
+    "deleted": "Company deleted"
+  },
   "notifications": {
     "title": "Notifications",
     "markAllRead": "Mark all as read",
@@ -264,7 +294,7 @@
       "en": "English"
     },
     "company": "Company",
-    "companyNone": "None",
+    "companyNone": "No company",
     "position": "Position",
     "positionHelp": "Useful when you deal with the client on business matters.",
     "note": "Note",
@@ -633,7 +663,8 @@
       "Widgets": "Widgets",
       "Rules": "Rules",
       "Fields": "Custom fields",
-      "Sla": "SLA policies"
+      "Sla": "SLA policies",
+      "Companies": "Client companies"
     },
     "hints": {
       "Groups": "Agent groups (departments). Import them before agents: agents get their groups (user_group_id and default_group) when imported. Agents imported earlier get them now. Groups are only added: groups set in Relayo stay. Deleted and demo groups are not imported; a group with the same name already in Relayo is linked to it.",
@@ -644,7 +675,8 @@
       "Widgets": "Widgets are created unpublished. Import Telegram bots first: a widget gets its Telegram item if the bot from its link is already in Relayo. Check the widget and publish it on its page.",
       "Rules": "Rules are added after the rules already in Relayo, in the Usedesk order. Import agents, groups, channels, custom fields and SLA policies first: conditions and actions refer to them. A rule that is enabled in Usedesk and fully matches Relayo is imported enabled and starts working at once. A rule with parts Relayo does not have yet (agent online status, companies…) is imported disabled: what was not imported is listed in its description. Re-importing does not touch rules already imported.",
       "Fields": "Ticket fields with their list options and display conditions (shown in the ticket card). Import them before rules: rules that check or set fields need them. Connected lists become a child field shown when the parent has a value. Display conditions on tags and attachments are skipped. Values on tickets are imported with the tickets.",
-      "Sla": "SLA policies with their targets by priority (first reply, next reply, resolution). Import them before rules: rules set and check the policy of a ticket. The default policy of Usedesk becomes the default one if Relayo has none yet. Deleted policies are imported deleted: rules and old tickets refer to them. Policies counted in office hours use Settings → Office hours. The SLA history of tickets is imported with the tickets."
+      "Sla": "SLA policies with their targets by priority (first reply, next reply, resolution). Import them before rules: rules set and check the policy of a ticket. The default policy of Usedesk becomes the default one if Relayo has none yet. Deleted policies are imported deleted: rules and old tickets refer to them. Policies counted in office hours use Settings → Office hours. The SLA history of tickets is imported with the tickets.",
+      "Companies": "Client companies with domains, phone, address, note and VIP. Import them before rules: rules set the company of a client. Clients are linked to their companies when clients are imported. Avatars are not imported: upload them on the company page."
     }
   },
   "channels": {
@@ -789,6 +821,8 @@
       "ticket_field": "Custom field",
       "priority": "Ticket priority",
       "has_reminder": "Ticket has a reminder",
+      "assignee_online": "Assignee is online",
+      "agents_online": "Agents online",
       "tag": "Tag",
       "tag_name": "Tag name",
       "last_message_from": "Last message from",
@@ -798,6 +832,12 @@
       "client": "Client",
       "operator": "Agent",
       "rule": "Rule (auto-reply)"
+    },
+    "operatorsFor": {
+      "agents_online": {
+        "eq": "someone is online among",
+        "neq": "nobody is online among"
+      }
     },
     "operators": {
       "eq": "Equals",
@@ -814,6 +854,7 @@
       "close_ticket": "Close ticket",
       "add_note": "Add an internal note",
       "notify_assignee": "Notify the assignee",
+      "set_company": "Set the client company",
       "set_vip": "Mark client as VIP",
       "set_ticket_field": "Set custom field",
       "set_group": "Move to group",

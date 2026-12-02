@@ -81,6 +81,8 @@ public sealed class RelayoDbContext(DbContextOptions<RelayoDbContext> options) :
 
     public DbSet<Notifications.AgentNotification> AgentNotifications => Set<Notifications.AgentNotification>();
 
+    public DbSet<ClientCompany> ClientCompanies => Set<ClientCompany>();
+
     protected override void OnModelCreating(ModelBuilder modelBuilder) =>
         modelBuilder.ApplyConfigurationsFromAssembly(typeof(RelayoDbContext).Assembly);
 }

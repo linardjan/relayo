@@ -26,7 +26,11 @@ public sealed record RuleContext(
     IReadOnlySet<Guid>? Tags = null,
     IReadOnlyList<string>? TagNames = null,
     string? LastMessageFrom = null,
-    Guid? SlaPolicyId = null);
+    Guid? SlaPolicyId = null,
+    IReadOnlyList<OnlineAgent>? OnlineAgents = null);
+
+/// <summary>Сотрудник в сети (статус Online, не заблокирован) и его группы: для условий «в сети».</summary>
+public sealed record OnlineAgent(Guid Id, IReadOnlyCollection<Guid> Groups);
 
 /// <summary>Проверка условий правила. Без БД и побочных эффектов, поэтому легко тестируется.</summary>
 public static partial class RuleMatcher
@@ -71,6 +75,10 @@ public static partial class RuleMatcher
                           != (ctx.TagNames ?? []).Any(name => Contains(name, value, useWordForms: false)),
             "last_message_from" => Compare(Equal(ctx.LastMessageFrom)),
             "sla_policy" => Compare(Equal(ctx.SlaPolicyId?.ToString())),
+            // «Исполнитель в сети»: да / нет (без исполнителя — «нет»).
+            "assignee_online" => (value == "true") == (ctx.AssigneeId is { } assigneeId && (ctx.OnlineAgents ?? []).Any(a => a.Id == assigneeId)),
+            // «Кто-то из групп и сотрудников в сети» (eq) / «никого из них» (neq).
+            "agents_online" => Compare(AgentPool.Parse(value) is { } pool && (ctx.OnlineAgents ?? []).Any(a => pool.Contains(a.Id, a.Groups))),
             "client_locale" => Compare(ctx.ClientLocale is not null
                                        && (Equal(ctx.ClientLocale) || ctx.ClientLocale.StartsWith(value + "-", StringComparison.OrdinalIgnoreCase))),
             "message_text" => MatchesText(condition.Operator, value, ctx.MessageText, useWordForms, ignoreHtml),

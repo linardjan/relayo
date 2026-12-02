@@ -13,7 +13,7 @@ internal sealed class DomainExceptionHandler(IProblemDetailsService problemDetai
 
         http.Response.StatusCode = domain.Code switch
         {
-            ErrorCodes.TicketNotFound or ErrorCodes.ChatNotFound or ErrorCodes.ClientNotFound
+            ErrorCodes.TicketNotFound or ErrorCodes.ChatNotFound or ErrorCodes.ClientNotFound or ErrorCodes.CompanyNotFound
                 or ErrorCodes.SiteNotFound or ErrorCodes.KeyNotFound or ErrorCodes.UserNotFound
                 or ErrorCodes.WidgetNotFound or ErrorCodes.BotNotFound or ErrorCodes.WhatsAppChannelNotFound
                 or ErrorCodes.EmailChannelNotFound

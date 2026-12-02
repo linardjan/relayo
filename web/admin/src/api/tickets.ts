@@ -152,6 +152,8 @@ export interface TicketFilter {
   tags?: string[]
   /** Только с нарушенным SLA. */
   slaBreached?: boolean
+  /** Запросы клиентов компании. */
+  companyId?: string
 }
 
 export const ticketsApi = {
@@ -161,7 +163,7 @@ export const ticketsApi = {
     for (const p of f.priorities ?? []) params.append('priority', p)
     for (const tag of f.tags ?? []) params.append('tag', tag)
     if (f.slaBreached) params.append('sla', 'breached')
-    for (const key of ['channel', 'assignee', 'groupId', 'siteId', 'clientId', 'search', 'createdFrom', 'updatedFrom'] as const)
+    for (const key of ['channel', 'assignee', 'groupId', 'siteId', 'clientId', 'companyId', 'search', 'createdFrom', 'updatedFrom'] as const)
       if (f[key]) params.set(key, f[key])
     return api<{ items: TicketSummary[]; total: number }>(`/api/tickets/search?${params}`)
   },

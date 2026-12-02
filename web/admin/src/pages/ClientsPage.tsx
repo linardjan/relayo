@@ -3,8 +3,9 @@ import { EditOutlined, PlusOutlined, SearchOutlined } from '@ant-design/icons'
 import { keepPreviousData, useQuery } from '@tanstack/react-query'
 import { useEffect, useState } from 'react'
 import { useTranslation } from 'react-i18next'
-import { Link } from 'react-router'
+import { Link, useSearchParams } from 'react-router'
 import { clientsApi, type ClientSummary } from '../api/clients'
+import { companiesApi } from '../api/companies'
 import { settingsApi } from '../api/settings'
 import { useAuth } from '../auth/AuthContext'
 import { ClientStatusTag } from '../clients/ClientStatusTag'
@@ -25,6 +26,10 @@ export function ClientsPage() {
   const [anonymous, setAnonymous] = useState(false)
   const [page, setPage] = useState(1)
   const [pageSize, setPageSize] = useState(20)
+  // «Ещё…» в карточке компании: клиенты этой компании (в том числе без clientId).
+  const [params, setParams] = useSearchParams()
+  const companyId = params.get('company') ?? undefined
+  const company = useQuery({ queryKey: ['company', companyId], queryFn: () => companiesApi.get(companyId!), enabled: !!companyId })
 
   // Запрос уходит, когда пользователь перестал печатать.
   useEffect(() => {
@@ -35,7 +40,7 @@ export function ClientsPage() {
     return () => clearTimeout(timer)
   }, [text])
 
-  const query = { search, siteId, anonymous, page, pageSize }
+  const query = { search, siteId, companyId, anonymous: anonymous || !!companyId, page, pageSize }
   const { data, isLoading, isFetching } = useQuery({
     queryKey: ['clients', query],
     queryFn: () => clientsApi.search(query),
@@ -90,6 +95,11 @@ export function ClientsPage() {
             />
             <Typography.Text type="secondary">{t('clients.showAnonymous')}</Typography.Text>
           </Space>
+          {companyId && (
+            <Tag closable onClose={() => setParams({})}>
+              {t('clients.company')}: {company.data?.name ?? '…'}
+            </Tag>
+          )}
           {isFetching && !isLoading && <Spin size="small" />}
         </Space>
 
@@ -124,7 +134,7 @@ export function ClientsPage() {
 
 function ClientCard({ client: c }: { client: ClientSummary }) {
   const { t } = useTranslation()
-  const meta = [c.siteCode, c.externalClientId ? `clientId ${c.externalClientId}` : null, c.locale, c.position].filter(Boolean)
+  const meta = [c.siteCode, c.externalClientId ? `clientId ${c.externalClientId}` : null, c.companyName, c.locale, c.position].filter(Boolean)
   return (
     <div className="client-card">
       <Link to={`/clients/${c.id}`}>

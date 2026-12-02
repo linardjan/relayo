@@ -666,6 +666,10 @@ namespace Relayo.Core.Data.Migrations
                         .HasColumnName("avatar_key")
                         .UseCollation("Latin1_General_100_BIN2");
 
+                    b.Property<Guid?>("CompanyId")
+                        .HasColumnType("uniqueidentifier")
+                        .HasColumnName("company_id");
+
                     b.Property<DateTimeOffset>("CreatedAt")
                         .HasColumnType("datetimeoffset")
                         .HasColumnName("created_at");
@@ -719,6 +723,9 @@ namespace Relayo.Core.Data.Migrations
                     b.HasKey("Id")
                         .HasName("pk_clients");
 
+                    b.HasIndex("CompanyId")
+                        .HasDatabaseName("ix_clients_company_id");
+
                     b.HasIndex("SiteId", "ExternalClientId")
                         .IsUnique()
                         .HasDatabaseName("ix_clients_site_id_external_client_id")
@@ -730,6 +737,85 @@ namespace Relayo.Core.Data.Migrations
                         .HasFilter("usedesk_id IS NOT NULL");
 
                     b.ToTable("clients", (string)null);
+                });
+
+            modelBuilder.Entity("Relayo.Core.Clients.ClientCompany", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uniqueidentifier")
+                        .HasColumnName("id");
+
+                    b.Property<string>("Address")
+                        .HasMaxLength(255)
+                        .HasColumnType("nvarchar(255)")
+                        .HasColumnName("address");
+
+                    b.Property<string>("AvatarKey")
+                        .HasMaxLength(200)
+                        .HasColumnType("nvarchar(200)")
+                        .HasColumnName("avatar_key")
+                        .UseCollation("Latin1_General_100_BIN2");
+
+                    b.Property<string>("City")
+                        .HasMaxLength(255)
+                        .HasColumnType("nvarchar(255)")
+                        .HasColumnName("city");
+
+                    b.Property<string>("Country")
+                        .HasMaxLength(255)
+                        .HasColumnType("nvarchar(255)")
+                        .HasColumnName("country");
+
+                    b.Property<DateTimeOffset>("CreatedAt")
+                        .HasColumnType("datetimeoffset")
+                        .HasColumnName("created_at");
+
+                    b.Property<string>("Domains")
+                        .IsRequired()
+                        .HasColumnType("nvarchar(max)")
+                        .HasColumnName("domains");
+
+                    b.Property<bool>("IsVip")
+                        .HasColumnType("bit")
+                        .HasColumnName("is_vip");
+
+                    b.Property<string>("Name")
+                        .IsRequired()
+                        .HasMaxLength(255)
+                        .HasColumnType("nvarchar(255)")
+                        .HasColumnName("name");
+
+                    b.Property<string>("Note")
+                        .HasMaxLength(4000)
+                        .HasColumnType("nvarchar(4000)")
+                        .HasColumnName("note");
+
+                    b.Property<string>("Phone")
+                        .HasMaxLength(255)
+                        .HasColumnType("nvarchar(255)")
+                        .HasColumnName("phone");
+
+                    b.Property<DateTimeOffset>("UpdatedAt")
+                        .HasColumnType("datetimeoffset")
+                        .HasColumnName("updated_at");
+
+                    b.Property<int?>("UsedeskId")
+                        .HasColumnType("int")
+                        .HasColumnName("usedesk_id");
+
+                    b.HasKey("Id")
+                        .HasName("pk_client_companies");
+
+                    b.HasIndex("Name")
+                        .HasDatabaseName("ix_client_companies_name");
+
+                    b.HasIndex("UsedeskId")
+                        .IsUnique()
+                        .HasDatabaseName("ix_client_companies_usedesk_id")
+                        .HasFilter("usedesk_id IS NOT NULL");
+
+                    b.ToTable("client_companies", (string)null);
                 });
 
             modelBuilder.Entity("Relayo.Core.Clients.ClientIdentity", b =>
@@ -2323,6 +2409,12 @@ namespace Relayo.Core.Data.Migrations
 
             modelBuilder.Entity("Relayo.Core.Clients.Client", b =>
                 {
+                    b.HasOne("Relayo.Core.Clients.ClientCompany", null)
+                        .WithMany()
+                        .HasForeignKey("CompanyId")
+                        .OnDelete(DeleteBehavior.SetNull)
+                        .HasConstraintName("fk_clients_client_companies_company_id");
+
                     b.HasOne("Relayo.Core.Sites.Site", null)
                         .WithMany()
                         .HasForeignKey("SiteId")

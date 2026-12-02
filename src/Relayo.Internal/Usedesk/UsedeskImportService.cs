@@ -31,6 +31,7 @@ public enum UsedeskImportKind
     Rules,
     Fields,
     Sla,
+    Companies,
 }
 
 /// <summary>
@@ -50,7 +51,8 @@ public sealed record UsedeskPreview(
     IReadOnlyList<UsedeskPreviewRow> Groups,
     IReadOnlyList<UsedeskPreviewRow> Rules,
     IReadOnlyList<UsedeskPreviewRow> Fields,
-    IReadOnlyList<UsedeskPreviewRow> Sla);
+    IReadOnlyList<UsedeskPreviewRow> Sla,
+    IReadOnlyList<UsedeskPreviewRow> Companies);
 
 /// <param name="SiteId">Сайт для каналов и виджетов (клиенты, которые туда пишут, относятся к нему). Для групп и пользователей не нужен.</param>
 public sealed record UsedeskImportRequest(UsedeskImportKind Kind, IReadOnlyList<int> Ids, Guid? SiteId,
@@ -87,6 +89,7 @@ public sealed class UsedeskImportService(
     TicketFieldService fields,
     Relayo.Core.Tags.TagService tags,
     Relayo.Core.Sla.SlaService sla,
+    Relayo.Core.Clients.ClientCompanyService companies,
     TimeProvider time,
     ILogger<UsedeskImportService> logger)
 {
@@ -149,6 +152,8 @@ public sealed class UsedeskImportService(
             warnings.Add("Rule tables (triggers, trigger_targets, trigger_conditions, trigger_actions) were not found: rules are not imported");
         if (data.Fields is null)
             warnings.Add("Ticket field tables (ticket_fields, ticket_field_options, ticket_field_conditions) were not found: fields are not imported");
+        if (data.Companies is null)
+            warnings.Add("Table client_companies was not found: client companies are not imported");
         if (data.Sla is null)
             warnings.Add("SLA tables (sla, sla_options, sla_option_types, sla_priorities) were not found: SLA policies are not imported");
 
@@ -283,10 +288,12 @@ public sealed class UsedeskImportService(
         // Правила — по уже перенесённому: сотрудники, группы, каналы и поля, на которые они ссылаются, должны быть в Relayo.
         var fieldLinks = await FieldLinksAsync(ct);
         var slaLinks = await SlaLinksAsync(ct);
+        var companyLinks = await CompanyLinksAsync(ct);
         var lookups = RuleLookups(users, linkedGroups, emails, bots, numbers, widgets, fieldLinks) with
         {
             UsedeskChannels = ChannelRefs(data.Channels),
             SlaPolicies = slaLinks,
+            Companies = companyLinks,
         };
         // Теги правил импорт создаёт сам: в предпросмотре недостающие — как будто уже есть.
         var tagIds = (await db.Tags.AsNoTracking().Select(x => new { x.Name, x.Id }).ToListAsync(ct))
@@ -345,8 +352,20 @@ public sealed class UsedeskImportService(
                 slaLinks.TryGetValue(x.Id, out var link) ? link.Id : null, null, mapping.Notes);
         }).ToList();
 
+        var companyRows = (data.Companies ?? []).Select(x =>
+        {
+            var mapping = UsedeskCompanyMapping.Company(x);
+            var details = string.Join(" · ", new[]
+            {
+                Count(x.ClientCount, "client"), x.Vip ? "VIP" : null,
+                mapping.Input.Domains is { Count: > 0 } d ? string.Join(", ", d.Take(3)) + (d.Count > 3 ? "…" : "") : null,
+            }.Where(v => v is not null));
+            return new UsedeskPreviewRow(x.Id, mapping.Input.Name, details, false, Get(companyLinks, x.Id), null,
+                [.. mapping.Notes, "Clients are linked to the company when clients are imported"]);
+        }).ToList();
+
         return new UsedeskPreview(userRows, emailRows, telegramRows, whatsAppRows, widgetRows, warnings, groupRows, ruleRows, fieldRows,
-            slaRows);
+            slaRows, companyRows);
     }
 
     /// <param name="userId">Кто переносит: он записывается в историю перенесённых правил.</param>
@@ -355,7 +374,7 @@ public sealed class UsedeskImportService(
         if (request.Ids is not { Count: > 0 })
             throw new DomainException(ErrorCodes.InvalidInput, "Select what to import");
         if (request.Kind is not (UsedeskImportKind.Users or UsedeskImportKind.Groups or UsedeskImportKind.Rules or UsedeskImportKind.Fields
-                or UsedeskImportKind.Sla)
+                or UsedeskImportKind.Sla or UsedeskImportKind.Companies)
             && request.SiteId is null)
             throw new DomainException(ErrorCodes.InvalidInput, "Choose the site for the imported channels");
         var data = await ReadAsync(ct);
@@ -542,6 +561,14 @@ public sealed class UsedeskImportService(
                     await LinkFieldAsync(f, id, lookups, ct);
                 break;
             }
+            case UsedeskImportKind.Companies:
+            {
+                if (data.Companies is null)
+                    throw new DomainException(ErrorCodes.InvalidInput, "Table client_companies was not found in the Usedesk database");
+                foreach (var x in data.Companies.Where(x => ids.Contains(x.Id)))
+                    await Run(x.Id, x.Name, () => companies.ImportAsync(UsedeskCompanyMapping.Company(x).Input, x.Id, ct));
+                break;
+            }
             case UsedeskImportKind.Sla:
             {
                 if (data.Sla is null)
@@ -711,8 +738,13 @@ public sealed class UsedeskImportService(
         return RuleLookups(users, groups, emails, bots, numbers, widgets, await FieldLinksAsync(ct)) with
         {
             SlaPolicies = await SlaLinksAsync(ct),
+            Companies = await CompanyLinksAsync(ct),
         };
     }
+
+    /// <summary>Перенесённые компании клиентов (client_companies.id → компания Relayo): их ставят правила (update_company).</summary>
+    private async Task<Dictionary<int, Guid>> CompanyLinksAsync(CancellationToken ct) =>
+        await db.ClientCompanies.AsNoTracking().Where(c => c.UsedeskId != null).ToDictionaryAsync(c => c.UsedeskId!.Value, c => c.Id, ct);
 
     /// <summary>Перенесённые политики SLA (sla.id → политика Relayo): на них ссылаются правила.</summary>
     private async Task<Dictionary<int, UsedeskSlaLink>> SlaLinksAsync(CancellationToken ct) =>

@@ -22,6 +22,7 @@ import {
   type ValueKind,
 } from '../../api/automation'
 import { fieldsApi, type TicketField } from '../../api/fields'
+import { companiesApi } from '../../api/companies'
 import { settingsApi } from '../../api/settings'
 import { PRIORITIES, ticketsApi } from '../../api/tickets'
 import { formatDateTime } from '../../format'
@@ -337,7 +338,12 @@ export function ConditionGroup({
               }}
               options={choices}
             />
-            <Select value={item.operator} onChange={(v) => update({ operator: v })} options={operators.map((o) => ({ value: o, label: t(`rules.operators.${o}`) }))} />
+            <Select
+              value={item.operator}
+              onChange={(v) => update({ operator: v })}
+              // У некоторых условий свои подписи операторов («кто-то в сети» / «никого»).
+              options={operators.map((o) => ({ value: o, label: t([`rules.operatorsFor.${item.field}.${o}`, `rules.operators.${o}`]) }))}
+            />
             {item.field === fieldCondition ? (
               <FieldValueInput field={ticketField} value={item.value} onChange={(value) => update({ value })} noneLabel={t('rules.fieldEmpty')} />
             ) : (
@@ -654,6 +660,7 @@ function ValueInput({
   const users = useQuery({ queryKey: ['users'], queryFn: settingsApi.users, enabled: kind === 'User' || kind === 'Agents' })
   const groups = useQuery({ queryKey: ['groups'], queryFn: settingsApi.groups, enabled: kind === 'Group' || kind === 'Agents' })
   const slaPolicies = useQuery({ queryKey: ['sla-policies'], queryFn: ticketsApi.slaPolicies, enabled: kind === 'SlaPolicy' })
+  const companies = useQuery({ queryKey: ['companies', 'choices'], queryFn: companiesApi.choices, enabled: kind === 'Company' })
 
   const select = (options: { value: string; label: string }[]) => (
     <Select value={value ?? undefined} placeholder={t('rules.choose')} onChange={(v) => onChange(v)} options={options} showSearch optionFilterProp="label" />
@@ -714,6 +721,8 @@ function ValueInput({
           .filter((p) => p.isActive || p.id === value)
           .map((p) => ({ value: p.id, label: p.isDefault ? `${p.name} (${t('sla.default')})` : p.name })),
       )
+    case 'Company':
+      return select([{ value: 'none', label: t('clients.companyNone') }, ...(companies.data ?? []).map((c) => ({ value: c.id, label: c.name }))])
     case 'MessageAuthor':
       return select(MESSAGE_AUTHORS.map((a) => ({ value: a, label: t(`rules.authors.${a}`) })))
     case 'Boolean':

@@ -53,6 +53,7 @@ public static class CoreServiceCollectionExtensions
         services.AddScoped<Sla.SlaTracker>();
         services.AddScoped<Sla.SlaService>();
         services.AddScoped<Notifications.AgentNotificationService>();
+        services.AddScoped<Clients.ClientCompanyService>();
 
         services.AddSingleton(database);
         services.AddHostedService<DatabaseInitializer>();

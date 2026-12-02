@@ -29,6 +29,8 @@ const db = (sql) => execFileSync('node', [path.join(__dirname, 'db.cjs'), sql], 
     // Поля: дочернее нельзя оставить без родителя — удаляем в два прохода.
     for (let pass = 0; pass < 2; pass++)
       for (const row of (p.fields ?? []).filter((r) => r.importedId)) await call('DELETE', `/ticket-fields/${row.importedId}`)
+    // Компании — после правил (правило может ставить компанию): удаляет администратор через API.
+    for (const row of (p.companies ?? []).filter((r) => r.importedId)) await request('', 'DELETE', `/companies/${row.importedId}`)
     // Политики SLA API только помечает удалёнными (на них ссылаются тикеты): перенесённые проверкой — из БД.
     db('DELETE FROM sla_policies WHERE usedesk_id IS NOT NULL')
     for (const key of ['widgets', 'email', 'telegram', 'whatsApp', 'users', 'groups'])
@@ -186,21 +188,39 @@ const db = (sql) => execFileSync('node', [path.join(__dirname, 'db.cjs'), sql], 
     check('second SLA import does not duplicate', slaAgain.body?.imported === 0 && /Already imported/.test(slaAgain.body.skipped[0]?.reason ?? ''), JSON.stringify(slaAgain.body))
     p = await preview()
 
+    // Компании клиентов — до правил: правила ставят компанию клиента
+    const companyRow = (id) => p.companies.find((x) => x.id === id)
+    check('preview: client companies of our company by name', p.companies.map((x) => x.id).join() === '22,23', p.companies.map((x) => `${x.id} ${x.name}`).join())
+    check('preview: company details and notes', companyRow(22).details === '3 clients · VIP · alpha.example, mail.alpha.example'
+      && companyRow(22).notes.some((n) => /avatar is not imported/.test(n)), JSON.stringify(companyRow(22)))
+    check('preview: rule waits for companies', rule0(p, 317).notes.some((n) => /company #22 is not imported yet/.test(n)), rule0(p, 317).notes.join(' | '))
+    const companiesImported = await call('POST', '/usedesk/import', { kind: 'Companies', ids: [22, 23] })
+    check('companies imported without a site', companiesImported.body?.imported === 2 && companiesImported.body.skipped.length === 0, JSON.stringify(companiesImported.body))
+    p = await preview()
+    const alpha = (await request('', 'GET', `/companies/${companyRow(22).importedId}`)).body
+    check('company 22: address from PHP serialize, domains, phone, note, VIP', alpha?.country === 'США' && alpha.city === 'New-York' && alpha.address === null
+      && alpha.domains.join() === 'alpha.example,mail.alpha.example' && alpha.phone === '+1 555 0100' && alpha.note === 'Ключевой партнёр' && alpha.isVip
+      && alpha.usedeskId === 22, JSON.stringify(alpha))
+    const beta = (await request('', 'GET', `/companies/${companyRow(23).importedId}`)).body
+    check('company 23: empty serialized address', beta && beta.country === null && beta.city === null && beta.address === null && !beta.isVip, JSON.stringify(beta))
+    const companiesAgain = await call('POST', '/usedesk/import', { kind: 'Companies', ids: [22] })
+    check('second company import does not duplicate', companiesAgain.body?.imported === 0 && /Already imported/.test(companiesAgain.body.skipped[0]?.reason ?? ''), JSON.stringify(companiesAgain.body))
+
     // Правила — последними: ссылаются на сотрудников, группы, каналы и поля
     const rule = (id) => p.rules.find((r) => r.id === id)
-    check('preview: rules of our company in the Usedesk order, deleted last', p.rules.map((r) => r.id).join() === '302,303,301,304,307,308,309,310,311,312,313,314,315,316,305'
+    check('preview: rules of our company in the Usedesk order, deleted last', p.rules.map((r) => r.id).join() === '302,303,301,304,307,308,309,310,311,312,313,314,315,316,317,305'
       && rule(305).deleted && rule(305).name === 'Удалённое (deleted)', p.rules.map((r) => r.id).join())
     check('preview: unsupported parts are listed', rule(312).notes.some((n) => /Action “post_query/.test(n)) && rule(312).notes[0].startsWith('Imported disabled')
       && !rule(302).notes.some((n) => n.startsWith('Not imported')), [...rule(302).notes, ...rule(312).notes].join(' | '))
     check('preview: complete rule has no missing parts', !rule(301).notes.some((n) => n.startsWith('Not imported')) && !rule(303).notes.some((n) => n.startsWith('Not imported')),
       [...rule(301).notes, ...rule(303).notes].join(' | '))
     const before = (await rulesApi('GET', '/')).body.length
-    const imported = await call('POST', '/usedesk/import', { kind: 'Rules', ids: [301, 302, 303, 304, 307, 308, 309, 310, 311, 312, 313, 314, 315, 316] })
-    check('rules imported without a site', imported.body?.imported === 14 && imported.body.skipped.length === 0, JSON.stringify(imported.body))
+    const imported = await call('POST', '/usedesk/import', { kind: 'Rules', ids: [301, 302, 303, 304, 307, 308, 309, 310, 311, 312, 313, 314, 315, 316, 317] })
+    check('rules imported without a site', imported.body?.imported === 15 && imported.body.skipped.length === 0, JSON.stringify(imported.body))
     p = await preview()
     const list = (await rulesApi('GET', '/')).body
     const byUsedesk = Object.fromEntries([301, 302, 303, 304].map((id) => [id, list.find((r) => r.id === rule(id).importedId)]))
-    check('rules appended in the Usedesk order', list.slice(before).map((r) => r.id).join() === [302, 303, 301, 304, 307, 308, 309, 310, 311, 312, 313, 314, 315, 316].map((id) => rule(id).importedId).join(),
+    check('rules appended in the Usedesk order', list.slice(before).map((r) => r.id).join() === [302, 303, 301, 304, 307, 308, 309, 310, 311, 312, 313, 314, 315, 316, 317].map((id) => rule(id).importedId).join(),
       list.map((r) => r.name).join(' | '))
     check('enabled only when complete and enabled in Usedesk', byUsedesk[301].isEnabled && byUsedesk[302].isEnabled && byUsedesk[303].isEnabled && !byUsedesk[304].isEnabled,
       JSON.stringify(Object.values(byUsedesk).map((r) => [r.name, r.isEnabled])))
@@ -269,6 +289,11 @@ const db = (sql) => execFileSync('node', [path.join(__dirname, 'db.cjs'), sql], 
       && r315.definition.whatAll[0]?.value === sla(2) && r315.definition.actions[0]?.value === sla(1), JSON.stringify(r315.definition))
     const r316 = (await rulesApi('GET', `/${rule(316).importedId}`)).body
     check('rule 316: pair that never fires in Usedesk — disabled', !r316.isEnabled && /never fires in Usedesk/.test(r316.description ?? ''), r316.description)
+    const r317 = (await rulesApi('GET', `/${rule(317).importedId}`)).body
+    check('rule 317: set the client company', r317.isEnabled
+      && JSON.stringify(r317.definition.actions) === JSON.stringify([{ type: 'set_company', value: alpha.id, fieldId: null }]), JSON.stringify(r317.definition.actions))
+    const usedCompany = await request('', 'DELETE', `/companies/${alpha.id}`)
+    check('a company set by rules cannot be deleted', usedCompany.status === 409 && /rule “Клиенты Alpha”/.test(usedCompany.body?.title ?? ''), JSON.stringify(usedCompany.body))
     const usedPolicy = await call('DELETE', `/sla/${sla(2)}`)
     check('an SLA policy used by rules cannot be deleted', usedPolicy.status === 409, `${usedPolicy.status} ${usedPolicy.body?.title ?? ''}`)
     const usedField = await call('DELETE', `/ticket-fields/${fields[55].id}`)
@@ -279,7 +304,7 @@ const db = (sql) => execFileSync('node', [path.join(__dirname, 'db.cjs'), sql], 
     await cleanup()
     const forget = await call('DELETE', '/usedesk/connection')
     check('connection forgotten', forget.status === 204 && db('SELECT COUNT(*) FROM usedesk_connection') === '0')
-    const left = db('SELECT (SELECT COUNT(*) FROM rules WHERE usedesk_id IS NOT NULL) + (SELECT COUNT(*) FROM sla_policies WHERE usedesk_id IS NOT NULL) + (SELECT COUNT(*) FROM ticket_fields WHERE usedesk_id IS NOT NULL) + (SELECT COUNT(*) FROM users WHERE usedesk_id IS NOT NULL) + (SELECT COUNT(*) FROM agent_groups WHERE usedesk_id IS NOT NULL) + (SELECT COUNT(*) FROM widgets WHERE usedesk_channel_id IS NOT NULL) + (SELECT COUNT(*) FROM email_channels WHERE usedesk_channel_id IS NOT NULL) + (SELECT COUNT(*) FROM whatsapp_channels WHERE usedesk_channel_id IS NOT NULL)')
+    const left = db('SELECT (SELECT COUNT(*) FROM rules WHERE usedesk_id IS NOT NULL) + (SELECT COUNT(*) FROM sla_policies WHERE usedesk_id IS NOT NULL) + (SELECT COUNT(*) FROM client_companies WHERE usedesk_id IS NOT NULL) + (SELECT COUNT(*) FROM ticket_fields WHERE usedesk_id IS NOT NULL) + (SELECT COUNT(*) FROM users WHERE usedesk_id IS NOT NULL) + (SELECT COUNT(*) FROM agent_groups WHERE usedesk_id IS NOT NULL) + (SELECT COUNT(*) FROM widgets WHERE usedesk_channel_id IS NOT NULL) + (SELECT COUNT(*) FROM email_channels WHERE usedesk_channel_id IS NOT NULL) + (SELECT COUNT(*) FROM whatsapp_channels WHERE usedesk_channel_id IS NOT NULL)')
     check('imported data cleaned up', left === '0', left)
   }
   console.log(failed ? `${failed} FAILED` : 'ALL PASSED')

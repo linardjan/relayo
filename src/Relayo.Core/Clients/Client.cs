@@ -53,6 +53,9 @@ public sealed partial class Client
 
     public DateTimeOffset CreatedAt { get; private set; }
 
+    /// <summary>Компания клиента (<see cref="ClientCompany"/>); пусто — без компании.</summary>
+    public Guid? CompanyId { get; private set; }
+
     /// <summary>id клиента в Usedesk: к нему привязываются перенесённые тикеты и чаты.</summary>
     public long? UsedeskId { get; private set; }
 
@@ -89,6 +92,8 @@ public sealed partial class Client
     }
 
     public void SetAvatar(string? key) => AvatarKey = key;
+
+    public void SetCompany(Guid? companyId) => CompanyId = companyId;
 
     private static string? Optional(string? value, int max, string field)
     {

@@ -9,6 +9,9 @@ import { RequestPage } from './pages/RequestPage'
 import { RequestsPage } from './pages/RequestsPage'
 import { ClientPage } from './pages/ClientPage'
 import { ClientsPage } from './pages/ClientsPage'
+import { CompaniesPage } from './pages/companies/CompaniesPage'
+import { CompanyEditPage } from './pages/companies/CompanyEditPage'
+import { CompanyPage as ClientCompanyPage } from './pages/companies/CompanyPage'
 import { InboxPage } from './pages/InboxPage'
 import { LoginPage } from './pages/LoginPage'
 import { AgentPage } from './pages/agents/AgentPage'
@@ -75,6 +78,10 @@ export default function App() {
         <Route path="clients/new" element={<ClientPage />} />
         <Route path="clients/:clientId" element={<ClientPage />} />
         <Route path="clients/:clientId/details" element={<ClientDetailsPage />} />
+        <Route path="companies" element={<CompaniesPage />} />
+        <Route path="companies/new" element={<CompanyEditPage />} />
+        <Route path="companies/:companyId" element={<ClientCompanyPage />} />
+        <Route path="companies/:companyId/edit" element={<CompanyEditPage />} />
         {/* Разделы администратора */}
         <Route path="agents" element={<RequireAdmin><AgentsPage /></RequireAdmin>} />
         <Route path="agents/new" element={<RequireAdmin><AgentPage /></RequireAdmin>} />

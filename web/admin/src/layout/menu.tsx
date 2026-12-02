@@ -49,7 +49,7 @@ export const menu: MenuNode[] = [
     children: [
       { key: '/clients', label: 'nav.clientList', ready: true },
       { key: '/clients/new', label: 'nav.clientCreate', ready: true },
-      { key: '/companies', label: 'nav.companies' },
+      { key: '/companies', label: 'nav.companies', ready: true },
     ],
   },
   { key: '/agents', label: 'nav.agents', icon: <UserOutlined />, roles: admin, ready: true },

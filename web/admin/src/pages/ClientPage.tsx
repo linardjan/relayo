@@ -5,10 +5,11 @@ import { useEffect } from 'react'
 import { useTranslation } from 'react-i18next'
 import { useLocation, useNavigate, useParams } from 'react-router'
 import { clientsApi, type ClientDetails, type ClientProfileInput } from '../api/clients'
+import { companiesApi } from '../api/companies'
 import { useAuth } from '../auth/AuthContext'
 import { ClientStatusTag } from '../clients/ClientStatusTag'
 import { PersonAvatar } from '../inbox/visuals'
-import { Page, SectionCard, SettingsForm, SoonField, SoonTag } from '../layout/Page'
+import { Page, SectionCard, SettingsForm, SoonTag } from '../layout/Page'
 import { errorText } from '../settings/errors'
 
 interface FormValues {
@@ -20,6 +21,7 @@ interface FormValues {
   note: string
   isVip: boolean
   isSpammer: boolean
+  companyId: string
 }
 
 const knownLocales = ['ru', 'en']
@@ -43,10 +45,11 @@ export function ClientPage() {
   const [form] = Form.useForm<FormValues>()
   const { data, isLoading, error } = useQuery({ queryKey: ['client', clientId], queryFn: () => clientsApi.get(clientId!), enabled: !isNew })
   const sites = useQuery({ queryKey: ['clientSites'], queryFn: clientsApi.sites, enabled: isNew })
+  const companies = useQuery({ queryKey: ['companies', 'choices'], queryFn: companiesApi.choices })
   const client = data?.client
 
   useEffect(() => {
-    if (isNew) form.setFieldsValue({ name: '', locale: '', position: '', note: '', isVip: false, isSpammer: false })
+    if (isNew) form.setFieldsValue({ name: '', locale: '', position: '', note: '', isVip: false, isSpammer: false, companyId: '' })
     else if (client)
       form.setFieldsValue({
         name: client.displayName ?? '',
@@ -55,6 +58,7 @@ export function ClientPage() {
         note: client.note ?? '',
         isVip: client.isVip,
         isSpammer: client.isSpammer,
+        companyId: client.companyId ?? '',
       })
   }, [form, isNew, client])
 
@@ -76,6 +80,7 @@ export function ClientPage() {
         note: v.note || null,
         isVip: v.isVip,
         isSpammer: v.isSpammer,
+        companyId: v.companyId || null,
       }
       return isNew ? clientsApi.create(v.siteId!, v.externalClientId?.trim() || null, profile) : clientsApi.update(clientId, profile)
     },
@@ -199,9 +204,15 @@ export function ClientPage() {
           <Form.Item name="locale" label={t('clients.language')}>
             <Select className="medium-input" options={localeOptions} />
           </Form.Item>
-          <SoonField label={t('clients.company')}>
-            <Select disabled value="none" style={{ width: 220 }} options={[{ value: 'none', label: t('clients.companyNone') }]} />
-          </SoonField>
+          <Form.Item name="companyId" label={t('clients.company')}>
+            <Select
+              className="medium-input"
+              showSearch
+              optionFilterProp="label"
+              loading={companies.isLoading}
+              options={[{ value: '', label: t('clients.companyNone') }, ...(companies.data ?? []).map((c) => ({ value: c.id, label: c.name }))]}
+            />
+          </Form.Item>
           <Form.Item name="position" label={t('clients.position')} extra={t('clients.positionHelp')} rules={[{ max: 200 }]}>
             <Input className="medium-input" />
           </Form.Item>

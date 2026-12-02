@@ -369,6 +369,8 @@ public sealed class RuleService(RelayoDbContext db, Security.SecretProtector pro
             RuleValueKind.Tag => Guid.TryParse(value, out var tagId) && await db.Tags.AnyAsync(t => t.Id == tagId, ct),
             RuleValueKind.MessageAuthor => RuleCatalog.MessageAuthors.Contains(value),
             RuleValueKind.SlaPolicy => Guid.TryParse(value, out var slaId) && await db.SlaPolicies.AnyAsync(p => p.Id == slaId, ct),
+            RuleValueKind.Company => value == "none"
+                                     || (Guid.TryParse(value, out var companyId) && await db.ClientCompanies.AnyAsync(c => c.Id == companyId, ct)),
             _ => false,
         };
         if (!ok)

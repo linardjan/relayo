@@ -19,8 +19,14 @@ public class UsedeskImportRunTests
     private static readonly Guid Field28 = Guid.NewGuid();
     private static readonly Guid Option297 = Guid.NewGuid();
 
+    private static readonly Guid Group52 = Guid.NewGuid();
+    private static readonly Guid Agent451 = Guid.NewGuid();
+    private static readonly Guid Agent452 = Guid.NewGuid();
+
     private static readonly UsedeskRuleLookups Lookups = UsedeskRuleLookups.Empty with
     {
+        Users = new Dictionary<int, Guid> { [451] = Agent451, [452] = Agent452 },
+        Groups = new Dictionary<int, Guid> { [52] = Group52 },
         Channels = new Dictionary<int, string> { [11] = "widget:site" },
         EmailChannels = new HashSet<int> { 136 },
         UsedeskChannels = new Dictionary<int, UsedeskChannelRef>
@@ -304,5 +310,60 @@ public class UsedeskImportRunTests
 
         Assert.False(m.Complete);
         Assert.Contains(problem, m.Missing[0]);
+    }
+
+    [Theory]
+    [InlineData("online_in_chats", "eq")]
+    [InlineData("online_in_tickets", "eq")]
+    [InlineData("offline_in_chats", "neq")]
+    [InlineData("offline_in_tickets", "neq")]
+    public void Agents_online_status_becomes_agents_online(string op, string expected)
+    {
+        var m = Map([new("and", "message_from_client", null, null, null)],
+            [new("and", "agents_online_status", null, op, "group-52_user-451,group-52_user-452,group-52")]);
+
+        Assert.True(m.Complete, string.Join("; ", m.Missing));
+        Assert.Equal([new RuleCondition("agents_online", expected, $"group:{Group52},user:{Agent451},user:{Agent452}")], m.Input.Definition.WhatAll);
+        Assert.Contains(m.Notes, n => n.Contains("one status"));
+    }
+
+    [Fact]
+    public void Agents_online_status_with_a_group_that_is_not_imported_disables_the_rule()
+    {
+        var m = Map([new("and", "message_from_client", null, null, null)], [new("and", "agents_online_status", null, "online_in_chats", "group-25")]);
+
+        Assert.False(m.Complete);
+        Assert.Contains("group #25 is not imported yet", m.Missing[0]);
+    }
+
+    [Theory]
+    [InlineData("assignee_online_chat", "offline", "false")]
+    [InlineData("assignee_online_ticket", "offline", "false")]
+    [InlineData("assignee_online_ticket", "online", "true")]
+    public void Assignee_online_status_becomes_assignee_online(string op, string value, string expected)
+    {
+        var m = Map([new("and", "message_from_client", null, null, null)], [new("and", "assignee_online_status", null, op, value)]);
+
+        Assert.True(m.Complete, string.Join("; ", m.Missing));
+        Assert.Equal([new RuleCondition("assignee_online", "eq", expected)], m.Input.Definition.WhatAll);
+    }
+
+    [Fact]
+    public void Online_conditions_match_the_agents_who_are_online()
+    {
+        var other = Guid.NewGuid();
+        var ctx = new RuleContext(null, null, Guid.NewGuid(), Relayo.Core.Conversations.TicketStatus.New, Agent451, false, null, null,
+            OnlineAgents: [new OnlineAgent(Agent452, [Group52])]);
+        bool M(string field, string op, string value) => RuleMatcher.Matches(new RuleCondition(field, op, value), ctx, false, true);
+
+        Assert.True(M("assignee_online", "eq", "false"));
+        Assert.False(M("assignee_online", "eq", "true"));
+        Assert.True(M("agents_online", "eq", $"group:{Group52}"));
+        Assert.True(M("agents_online", "eq", $"user:{Agent452}"));
+        Assert.False(M("agents_online", "eq", $"user:{Agent451}"));
+        Assert.True(M("agents_online", "neq", $"user:{Agent451},user:{other}"));
+        Assert.False(M("agents_online", "neq", $"user:{other},group:{Group52}"));
+        Assert.True(M("assignee_online", "eq", "true") == false);
+        Assert.True(RuleMatcher.Matches(new RuleCondition("assignee_online", "eq", "true"), ctx with { AssigneeId = Agent452 }, false, true));
     }
 }

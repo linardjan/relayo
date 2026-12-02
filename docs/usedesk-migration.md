@@ -292,7 +292,7 @@ CSAT и ботов. Импорт можно запускать повторно:
 | `position` | `position` | Как есть, до 200 символов |
 | `vip` | `is_vip` | Как есть (столбец 18, добавлен) |
 | `spammer` | `is_spammer` | Как есть. Пока только пометка; блокировать сообщения спамеров — с чёрным списком |
-| `client_company_id` | — | Компании клиентов: в Relayo их нет (меню «Companies» — «Coming soon») |
+| `client_company_id` | `clients.company_id` | Компания клиента (2.9.2): с импортом клиентов — по `client_companies.usedesk_id` |
 | `deleted_at` | — | Переносим всех, помеченными (решение 01.12.2026: удалённые записи переносим все). Как помечать клиента — решить вместе с импортом клиентов |
 | `avatar` | — | Аватар у нас — файл в S3 (`avatar_key`); картинки Usedesk не переносим |
 | `zendesk_id`, `updated_at` | — | Не нужно |
@@ -332,6 +332,25 @@ CSAT и ботов. Импорт можно запускать повторно:
 поиска, `label`, `created_at`), уникальна тройка (`client_id`, `type`, `normalized`), индекс (`type`, `normalized`).
 Переносит программа импорта вместе с клиентами. Совпадение телефона с номером WhatsApp-идентичности другого клиента
 не склеивает клиентов автоматически — только пометка для оператора (если понадобится).
+
+### 2.9.2. `client_companies` → `client_companies` (компании клиентов, сделано 02.12.2026)
+
+На проде 371 компания, клиентов в компаниях — 207 660 из 297 компаний. DDL — с прода.
+
+| Usedesk | Relayo | Как переносим |
+|---|---|---|
+| `id` | `usedesk_id` | Повторный импорт без дублей; на него ссылаются `clients.client_company_id` и правила (`update_company`) |
+| `name` | `name` | Пусто — «Usedesk company N» |
+| `note` | `note` | Как есть |
+| `domains` | `domains` (JSON) | Формат не задокументирован: PHP-массив, JSON-массив или текст через запятую / пробел; «@example.com» → `example.com`; неверные — в пометках |
+| `phone` | `phone` | Как есть |
+| `address` | `country`, `city`, `address` | PHP `serialize()`: `a:3:{s:7:"country";s:6:"США";s:4:"city";…;s:7:"address";…}` — длины строк в **байтах** UTF-8; обычный текст — целиком в `address` |
+| `vip` | `is_vip` | Как есть |
+| `avatar` | — | Путь к файлу Usedesk: не скачать — в пометках, загрузить на странице компании |
+| `company_id` | — | Отбор нашей компании |
+
+Теги компании в Usedesk — отдельно (в таблице их нет): в форме «Coming soon». Клиенты привязываются к компаниям при импорте
+клиентов. В админке: «Клиенты → Компании» — карточки (последние запросы и клиенты), страница компании (её запросы), форма.
 
 ### 2.10. `client_identity_map` → clientId сайта
 
@@ -525,8 +544,8 @@ WhatsApp.
 | `client_name` | вероятно, `text_*` | — | Добавить условие на имя клиента, если правила им пользуются |
 | `client_email` | вероятно, `text_*` | — | Почта клиента — `client_contacts` (2.9.1, столбец 13). Добавить условие, если пользуются |
 | `attach` | `attachment_last`, `attachment_any` | — | **Добавить** условие «есть вложение»: в последнем сообщении / в любом сообщении тикета |
-| `assignee_online_status` | `assignee_online_ticket`, `assignee_online_chat` | — | Нет статуса «в сети» у сотрудников. Добавить вместе со статусами операторов (п. 3.5 ТЗ) |
-| `agents_online_status` | `online_in_chats`, `offline_in_chats` | — | То же: «есть ли сотрудники в сети». Частично заменяется событием `out_of_hours_message` |
+| `assignee_online_status` | `assignee_online_ticket`, `assignee_online_chat` | `assignee_online` | **Сделано** (02.12.2026): значение `offline` / `online` (на проде — 78 и 38 правил, все `offline`) → «исполнитель в сети: нет / да»; без исполнителя — «не в сети». «В сети» — как у распределения: статус Online и не заблокирован; «в чатах» и «в тикетах» в Relayo не различаются (пометка) |
+| `agents_online_status` | `online_in_chats`, `offline_in_chats`, `online_in_tickets`, `offline_in_tickets` | `agents_online` | **Сделано** (02.12.2026): значение — список как у распределения (`group-52_user-451,group-25`); `online_*` → «кто-то из них в сети» (`eq`), `offline_*` → «никого из них» (`neq`). Группы и сотрудники должны быть перенесены, иначе правило выключенным |
 | `tag` | `text_equals`, `text_not_equals` (на проде; `equals` / `not_equals` тоже) | `tag` (`eq` — тег есть, `neq` — нет) | **Сделано**. Тег по имени (без учёта регистра); нет в Relayo — создаётся при импорте. Тег, который ставит доп. поле с `add_tag` (`Поле:значение` или имя варианта), — условием на поле. `text_contains` / `text_not_contains` — условие `tag_name` (`contains` / `not_contains`): имя хотя бы одного тега тикета содержит текст / ни одно не содержит, без учёта регистра (сделано 01.12.2026). Прочие операторы — правило выключенным. На проде: `Распределить` (67), `Напоминание` (67), `назначение` (11), `отбивка_pers` (7)… |
 | `ticket_field__N` | `ticket_field_equals`, `ticket_field_is_not_equal`, `text_*` | — | **Сделано**: условие `ticket_field` (`eq`, `neq`, у текста ещё `contains`, `not_contains`). `N` — `ticket_fields.usedesk_id`; значение списка — `ticket_field_options.usedesk_id`, `0` и пусто — «нет значения»; флажок — `1` / `0`. Поле не перенесено — правило выключенным («import Ticket fields first»). Значения `exists` / `does_not_exist` — «заполнено» / «не заполнено»: `neq none` / `eq none` (у флажка — `false`), с `ticket_field_is_not_equal` наоборот (01.12.2026). В нашей базе встречаются 26, 41, 29, 54, 51, 195, 86, 89, 55, 134, 122, 77, 116, 127, 123, 31, 6 |
 | `ticket_priority` | `ticket_priority_equals`, `ticket_priority_not_equals`, `ticket_priority_more`, `ticket_priority_less` | `priority` (`eq` / `neq`) | **Сделано** для «равно / не равно»; «выше / ниже» — нет, правило выключенным |
@@ -571,7 +590,7 @@ WhatsApp.
 | `ticket_field__N` | `set_ticket_field` | **Сделано**. `N` — id поля, как в условиях; `0` и пусто — стереть значение. В нашей базе: 55, 195, 41, 34, 51, 33, 32, 48, 16, 28, 66, 89, 122, 129, 77, 137, 138, 116, 8; на проде (01.12.2026) ещё 151, 208, 211, 212, 215, 243, 246 |
 | `update_priority` | `set_priority` | **Сделано**: `low`, `medium`, `urgent`, `extreme` (на проде, все правила: 6 / 7 / 77 / 1) |
 | `update_type` | — | Тип тикета (вопрос, проблема…) — у нас нет. Не переносим, если не пользуются |
-| `update_company` | — | Компания клиента — у нас нет. На проде значение — число (`22` — 23 правила, `431` — 1), а не JSON `{type, field, regexp}` из кода Usedesk: вероятно, id компании клиента |
+| `update_company` | `set_company` | **Сделано** (02.12.2026): значение — id компании клиента (`22` — 23 правила, `431` — 1); компания должна быть перенесена (раздел Companies), иначе правило выключенным. JSON `{type, field, regexp}` (компания по полю клиента) — выключенным |
 | `update_sla_policy` | `set_sla_policy` | **Сделано** (02.12.2026). На проде значение — id политики (`8` — 39 правил, `2` — 20, `10` — 16, `6` — 13, ещё 42, 11, 23, 13), а не JSON `{sla_policy_id, sla_slot_id}` из кода Usedesk |
 | `reminders_add` | `set_reminder` | **Сделано**: `delay` → «через N» (`after:<минуты>`, до 30 дней), `time` → «в ЧЧ:ММ» (`at:ЧЧ:ММ`, ближайшее по часовому поясу компании). `date`, `repeat`, `day_of_week`, `next_day` — нет, правило выключенным; `comment` не переносится |
 | `reminders_clear` | `clear_reminder` | **Сделано** (значение пустое) |
@@ -594,7 +613,7 @@ WhatsApp.
 | `reminders_clear` / `reminders_add` | 33 / 22 | Есть — `clear_reminder` / `set_reminder` |
 | `update_subject` | 32 | Есть — `set_subject` |
 | `delete_tags` | 32 | Есть — `remove_tag` |
-| `update_company` | 24 | Нет компаний |
+| `update_company` | 24 | Есть — `set_company` |
 | `client_vip` | 23 | Есть |
 | `create_comment` | 19 | Есть |
 | `get_query` | 18 | Есть — `http_request` (Telegram Bot API, через `TELEGRAM_PROXY_URL`) |

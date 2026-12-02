@@ -22,6 +22,7 @@ const sections: { kind: UsedeskImportKind; rows: (p: UsedeskPreview) => UsedeskP
   // поля и политики SLA.
   { kind: 'Fields', rows: (p) => p.fields, link: (id) => `/settings/fields/${id}`, needsSite: false },
   { kind: 'Sla', rows: (p) => p.sla, link: (id) => `/settings/sla/${id}`, needsSite: false },
+  { kind: 'Companies', rows: (p) => p.companies, link: (id) => `/companies/${id}/edit`, needsSite: false },
   { kind: 'Rules', rows: (p) => p.rules, link: (id) => `/automation/rules/${id}`, needsSite: false },
 ]
 
@@ -31,7 +32,7 @@ const importable = (rows: UsedeskPreviewRow[]) => rows.filter((r) => !r.imported
 /** После импорта: обновить предпросмотр и списки, куда попали перенесённые записи. */
 function invalidateImported(queryClient: ReturnType<typeof useQueryClient>) {
   void queryClient.invalidateQueries({ queryKey: ['usedeskPreview'] })
-  for (const key of ['groups', 'users', 'widgets', 'telegramBots', 'whatsAppChannels', 'emailChannels', 'rules', 'ticket-fields', 'sla']) void queryClient.invalidateQueries({ queryKey: [key] })
+  for (const key of ['groups', 'users', 'widgets', 'telegramBots', 'whatsAppChannels', 'emailChannels', 'rules', 'ticket-fields', 'sla', 'companies']) void queryClient.invalidateQueries({ queryKey: [key] })
 }
 
 /** Итог «Import everything» по разделам; error — на каком разделе остановились. */

@@ -47,6 +47,11 @@ public sealed class RuleContextLoader(RelayoDbContext db)
             ? await db.Users.Where(u => u.Id == assignee).Select(u => u.Alias).SingleOrDefaultAsync(ct)
             : null;
         var fields = await FieldValuesAsync(ticket.Id, ct);
+        // Кто в сети — как у распределения; сотрудников немного, группы — в памяти.
+        var online = (await db.Users.AsNoTracking()
+                .Where(u => !u.IsBlocked && u.Status == Users.OperatorStatus.Online)
+                .Select(u => new { u.Id, u.GroupIds }).ToListAsync(ct))
+            .Select(u => new OnlineAgent(u.Id, u.GroupIds)).ToList();
         var tagRows = await db.TicketTags.AsNoTracking().Where(t => t.TicketId == ticket.Id)
             .Join(db.Tags, tt => tt.TagId, t => t.Id, (tt, t) => new { t.Id, t.Name }).ToListAsync(ct);
         // Последнее сообщение, видное клиенту: заметки — переписка сотрудников, служебные — не диалог.
@@ -66,7 +71,7 @@ public sealed class RuleContextLoader(RelayoDbContext db)
                 client.IsVerified, (eventMessage ?? lastClient)?.Text, client.Locale, ticket.GroupId, fields,
                 ticket.Priority, ticket.ReminderAt is not null, tagRows.Select(t => t.Id).ToHashSet(),
                 tagRows.Select(t => t.Name).ToList(), lastFrom,
-                (await Sla.SlaTracker.PolicyForAsync(db, ticket.SlaPolicyId, ct))?.Id),
+                (await Sla.SlaTracker.PolicyForAsync(db, ticket.SlaPolicyId, ct))?.Id, online),
             (eventMessage ?? lastClient)?.ChatId,
             client.DisplayName ?? client.ExternalClientId,
             alias);

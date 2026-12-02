@@ -23,13 +23,16 @@ public sealed record ClientSummary(
     string? Note = null,
     bool IsVip = false,
     bool IsSpammer = false,
-    string? AvatarUrl = null);
+    string? AvatarUrl = null,
+    Guid? CompanyId = null,
+    string? CompanyName = null);
 
 /// <summary>Сайт для выбора при создании клиента: без ключей и настроек, их видит только администратор.</summary>
 public sealed record ClientSiteOption(Guid Id, string Code, string Name);
 
 /// <summary>Карточка клиента, которую заполняют сотрудники. Пустые строки — «не указано».</summary>
-public sealed record ClientProfileInput(string? Name, string? Locale, string? Position, string? Note, bool IsVip, bool IsSpammer);
+public sealed record ClientProfileInput(string? Name, string? Locale, string? Position, string? Note, bool IsVip, bool IsSpammer,
+    Guid? CompanyId = null);
 
 /// <param name="ExternalClientId">clientId сайта. Пусто — клиент без clientId (найдётся по каналам).</param>
 public sealed record NewClientInput(Guid SiteId, string? ExternalClientId, ClientProfileInput Profile);
@@ -63,7 +66,7 @@ public sealed class ClientService(RelayoDbContext db, IFileStorage storage, Time
     public const int MaxPageSize = 100;
     public const int AvatarMaxBytes = 2 * 1024 * 1024;
 
-    private static readonly string[] AvatarTypes = ["image/png", "image/jpeg", "image/gif", "image/webp"];
+    public static readonly string[] AvatarTypes = ["image/png", "image/jpeg", "image/gif", "image/webp"];
 
     public async Task<IReadOnlyList<ClientSiteOption>> SitesAsync(CancellationToken ct) =>
         await db.Sites.AsNoTracking().OrderBy(s => s.Name).Select(s => new ClientSiteOption(s.Id, s.Code, s.Name)).ToListAsync(ct);
@@ -87,7 +90,7 @@ public sealed class ClientService(RelayoDbContext db, IFileStorage storage, Time
                 throw new DomainException(ErrorCodes.ClientIdTaken, "A client with this clientId already exists on this site");
             client = Client.CreateIdentified(input.SiteId, externalId, time.GetUtcNow());
         }
-        Apply(client, input.Profile);
+        await ApplyAsync(client, input.Profile, ct);
         db.Clients.Add(client);
         await db.SaveChangesAsync(ct);
         return await GetAsync(client.Id, ct);
@@ -96,7 +99,7 @@ public sealed class ClientService(RelayoDbContext db, IFileStorage storage, Time
     public async Task<ClientDetails> UpdateAsync(Guid clientId, ClientProfileInput input, CancellationToken ct)
     {
         var client = await FindAsync(clientId, ct);
-        Apply(client, input);
+        await ApplyAsync(client, input, ct);
         await db.SaveChangesAsync(ct);
         return await GetAsync(clientId, ct);
     }
@@ -150,11 +153,14 @@ public sealed class ClientService(RelayoDbContext db, IFileStorage storage, Time
             await storage.DeleteAttachmentAsync(key, ct);
     }
 
-    private static void Apply(Client client, ClientProfileInput? input)
+    private async Task ApplyAsync(Client client, ClientProfileInput? input, CancellationToken ct)
     {
         if (input is null)
             throw new DomainException(ErrorCodes.InvalidInput, "Client details are required");
         client.SetProfile(input.Name, input.Locale, input.Position, input.Note, input.IsVip, input.IsSpammer);
+        if (input.CompanyId is { } companyId && !await db.ClientCompanies.AnyAsync(c => c.Id == companyId, ct))
+            throw new DomainException(ErrorCodes.CompanyNotFound, "Company not found");
+        client.SetCompany(input.CompanyId);
     }
 
     private async Task<Client> FindAsync(Guid clientId, CancellationToken ct) =>
@@ -162,7 +168,7 @@ public sealed class ClientService(RelayoDbContext db, IFileStorage storage, Time
         ?? throw new DomainException(ErrorCodes.ClientNotFound, "Client not found");
 
     public async Task<ClientPage> SearchAsync(string? search, Guid? siteId, bool includeAnonymous, int page, int pageSize,
-        CancellationToken ct)
+        CancellationToken ct, Guid? companyId = null)
     {
         pageSize = Math.Clamp(pageSize, 1, MaxPageSize);
         page = Math.Max(page, 1);
@@ -172,6 +178,8 @@ public sealed class ClientService(RelayoDbContext db, IFileStorage storage, Time
             clients = clients.Where(c => c.ExternalClientId != null);
         if (siteId is { } site)
             clients = clients.Where(c => c.SiteId == site);
+        if (companyId is { } company)
+            clients = clients.Where(c => c.CompanyId == company);
         if (!string.IsNullOrWhiteSpace(search))
         {
             var pattern = "%" + EscapeLike(search.Trim()) + "%";
@@ -236,10 +244,13 @@ public sealed class ClientService(RelayoDbContext db, IFileStorage storage, Time
     private IQueryable<ClientRow> Project(IQueryable<Client> clients) =>
         from c in clients
         join s in db.Sites on c.SiteId equals s.Id
+        join co in db.ClientCompanies on c.CompanyId equals co.Id into companies
+        from co in companies.DefaultIfEmpty()
         select new ClientRow
         {
             Client = c,
             SiteCode = s.Code,
+            CompanyName = co == null ? null : co.Name,
             TicketCount = db.Tickets.Count(t => t.ClientId == c.Id && t.MergedIntoId == null),
             OpenTicketCount = db.Tickets.Count(t => t.ClientId == c.Id && t.Status != TicketStatus.Closed),
             LastActivityAt = db.Tickets.Where(t => t.ClientId == c.Id).Max(t => (DateTimeOffset?)t.LastMessageAt),
@@ -249,9 +260,10 @@ public sealed class ClientService(RelayoDbContext db, IFileStorage storage, Time
         r.Client.Id, TicketService.ClientLabel(r.Client.Id, r.Client.ExternalClientId, r.Client.DisplayName), r.Client.SiteId, r.SiteCode,
         r.Client.ExternalClientId, r.Client.Locale, r.Client.IsVerified, r.TicketCount, r.OpenTicketCount,
         r.LastActivityAt, r.Client.CreatedAt, r.Client.DisplayName, r.Client.Position, r.Client.Note, r.Client.IsVip,
-        r.Client.IsSpammer, r.Client.AvatarKey is { } key ? storage.AttachmentUrl(key, "avatar", AvatarContentType(key)) : null);
+        r.Client.IsSpammer, r.Client.AvatarKey is { } key ? storage.AttachmentUrl(key, "avatar", AvatarContentType(key)) : null,
+        r.Client.CompanyId, r.CompanyName);
 
-    private static string AvatarContentType(string key) => Path.GetExtension(key) switch
+    public static string AvatarContentType(string key) => Path.GetExtension(key) switch
     {
         ".png" => "image/png",
         ".gif" => "image/gif",
@@ -267,6 +279,8 @@ public sealed class ClientService(RelayoDbContext db, IFileStorage storage, Time
         public required Client Client { get; init; }
 
         public required string SiteCode { get; init; }
+
+        public string? CompanyName { get; init; }
 
         public int TicketCount { get; init; }
 

@@ -51,9 +51,10 @@ internal static class TicketEndpoints
         tickets.MapGet("/search", (TicketService service, ClaimsPrincipal user, [FromQuery] TicketStatus[]? status,
                 Channel? channel, string? assignee, Guid? groupId, Guid? siteId, Guid? clientId, string? search,
                 DateTimeOffset? createdFrom, DateTimeOffset? createdTo, DateTimeOffset? updatedFrom, DateTimeOffset? updatedTo,
-                [FromQuery] TicketPriority[]? priority, [FromQuery] Guid[]? tag, string? sla, int? page, int? pageSize, CancellationToken ct) =>
+                [FromQuery] TicketPriority[]? priority, [FromQuery] Guid[]? tag, string? sla, Guid? companyId, int? page, int? pageSize,
+                CancellationToken ct) =>
             service.SearchAsync(new TicketFilter(status, channel, assignee, groupId, siteId, clientId, search, createdFrom,
-                createdTo, updatedFrom, updatedTo, priority, tag, sla == "breached"), UserId(user), page ?? 1, pageSize ?? 25, ct));
+                createdTo, updatedFrom, updatedTo, priority, tag, sla == "breached", companyId), UserId(user), page ?? 1, pageSize ?? 25, ct));
 
         // Политики SLA: для правил и карточки тикета.
         tickets.MapGet("/sla-policies", (Relayo.Core.Sla.SlaService sla, CancellationToken ct) => sla.ChoicesAsync(ct));

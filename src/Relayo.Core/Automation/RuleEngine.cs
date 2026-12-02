@@ -368,6 +368,22 @@ public sealed class RuleEngine(
                     done.Add("notify_assignee");
                     break;
 
+                case "set_company":
+                    Guid? clientCompany = Guid.TryParse(action.Value, out var companyId) ? companyId : null;
+                    if (clientCompany is { } setTo && !await db.ClientCompanies.AnyAsync(c => c.Id == setTo, ct))
+                    {
+                        skipped.Add("set_company: the company was deleted");
+                        break;
+                    }
+                    var owner = await db.Clients.SingleAsync(c => c.Id == ticket.ClientId, ct);
+                    if (owner.CompanyId != clientCompany)
+                    {
+                        owner.SetCompany(clientCompany);
+                        run.TicketChanged = true;
+                    }
+                    done.Add("set_company");
+                    break;
+
                 case "set_vip":
                     var vip = action.Value == "true";
                     var client = await db.Clients.SingleAsync(c => c.Id == ticket.ClientId, ct);

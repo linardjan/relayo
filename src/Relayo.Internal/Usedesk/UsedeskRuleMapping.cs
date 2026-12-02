@@ -15,7 +15,8 @@ namespace Relayo.Internal.Usedesk;
 /// <paramref name="Fields"/> — перенесённые доп. поля (ticket_fields.id);
 /// <paramref name="Tags"/> — теги Relayo по имени (без учёта регистра): их создают до сопоставления (<see cref="UsedeskRuleMapping.TagNames"/>);
 /// <paramref name="FieldTags"/> — теги, которые в Usedesk ставит значение доп. поля (add_tag): имя варианта → поле и вариант;
-/// <paramref name="SlaPolicies"/> — перенесённые политики SLA (sla.id).
+/// <paramref name="SlaPolicies"/> — перенесённые политики SLA (sla.id);
+/// <paramref name="Companies"/> — перенесённые компании клиентов (client_companies.id).
 /// </summary>
 public sealed record UsedeskRuleLookups(
     IReadOnlyDictionary<int, Guid> Users,
@@ -26,7 +27,8 @@ public sealed record UsedeskRuleLookups(
     IReadOnlyDictionary<string, Guid>? Tags = null,
     IReadOnlyDictionary<string, UsedeskFieldTag>? FieldTags = null,
     IReadOnlyDictionary<int, UsedeskChannelRef>? UsedeskChannels = null,
-    IReadOnlyDictionary<int, UsedeskSlaLink>? SlaPolicies = null)
+    IReadOnlyDictionary<int, UsedeskSlaLink>? SlaPolicies = null,
+    IReadOnlyDictionary<int, Guid>? Companies = null)
 {
     public static readonly UsedeskRuleLookups Empty = new(new Dictionary<int, Guid>(), new Dictionary<int, Guid>(),
         new Dictionary<int, string>(), new HashSet<int>());
@@ -649,6 +651,25 @@ public static partial class UsedeskRuleMapping
                 notes.Add("“Last message from”: the last message the client sees; internal notes are not counted");
                 return (new RuleCondition("last_message_from", op == "not_equals" ? "neq" : "eq", author), null);
             }
+            // «Сотрудники в сети / не в сети» (online_in_* / offline_in_*): кто-то из групп и сотрудников в сети / никто.
+            // В Relayo статус один — «в чатах» и «в тикетах» не различаются.
+            case "agents_online_status" when op is "online_in_chats" or "online_in_tickets" or "offline_in_chats" or "offline_in_tickets":
+            {
+                var (pool, problem) = Distribution(c.Value, lookups, []);
+                if (pool is null)
+                    return (null, Unsupported(problem!.Replace("no agents to distribute to", "no agents").Replace("distribution", "agent list")));
+                notes.Add("Agents online: Relayo has one status (Online), not separate ones for chats and tickets");
+                return (new RuleCondition("agents_online", op.StartsWith("online", StringComparison.Ordinal) ? "eq" : "neq", pool.ToString()), null);
+            }
+            // «Исполнитель в сети / не в сети» (assignee_online_chat / _ticket, значение online / offline).
+            case "assignee_online_status" when op is "assignee_online_chat" or "assignee_online_ticket":
+            {
+                var state = c.Value?.Trim().ToLowerInvariant();
+                if (state is not ("online" or "offline"))
+                    return (null, Unsupported($"unknown online status “{Short(c.Value)}”"));
+                notes.Add("Assignee online: Relayo has one status (Online), not separate ones for chats and tickets");
+                return (new RuleCondition("assignee_online", "eq", state == "online" ? "true" : "false"), null);
+            }
             case "sla_policy" when equality is not null:
             {
                 var (policy, problem) = SlaPolicy(c.Value, lookups, notes);
@@ -703,7 +724,6 @@ public static partial class UsedeskRuleMapping
     {
         _ when target.StartsWith("ticket_field", StringComparison.Ordinal) => "custom fields are not in Relayo yet",
         "sla_before_next_fail" or "sla_after_last_fail" => "Relayo has no conditions on the time left to an SLA deadline",
-        "assignee_online_status" or "agents_online_status" => "agent online status is not in Relayo yet",
         "attach" => "Relayo cannot check attachments in rules yet",
         "subject" or "client_name" or "client_email" => "Relayo has no such condition yet",
         _ => "Relayo has no such condition",
@@ -802,6 +822,17 @@ public static partial class UsedeskRuleMapping
                 notes.Add("Notification to the assignee: in the Relayo bell (not sent anywhere else); skipped if the ticket has no assignee");
                 return (new RuleAction("notify_assignee", text), null);
             }
+            // Компания клиента: на проде значение — id компании (22, 431), в коде Usedesk бывает JSON {type, field, regexp}.
+            case "update_company":
+            {
+                if (IsNone(a.Value))
+                    return (new RuleAction("set_company", "none"), null);
+                if (!TryInt(a.Value, out var companyId))
+                    return (null, Unsupported("only a fixed company is supported, not one found by a client field"));
+                return lookups.Companies?.TryGetValue(companyId, out var company) == true
+                    ? (new RuleAction("set_company", company.ToString()), null)
+                    : (null, Unsupported($"company #{companyId} is not imported yet (import Companies first)"));
+            }
             case "update_sla_policy":
             {
                 var (policy, problem) = SlaPolicy(SlaPolicyValue(a.Value), lookups, notes);
@@ -816,7 +847,7 @@ public static partial class UsedeskRuleMapping
     {
         _ when type.StartsWith("ticket_field", StringComparison.Ordinal) => "custom fields are not in Relayo yet",
         "assign_free_agent" or "assign_next_agent" => "Relayo distributes only among agents who are online",
-        "update_type" or "update_company" => "Relayo has no such action",
+        "update_type" => "Relayo has no such action",
         _ => "Relayo has no such action",
     };
 
