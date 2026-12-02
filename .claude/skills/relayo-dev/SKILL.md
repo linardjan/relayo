@@ -75,6 +75,7 @@ Internal применяет миграции и DevSeed при старте; Pub
 | Кнопки в ответах правил (меню бота): виджет, нажатие, переписка сотрудника | `node tools/checks/buttons.cjs` |
 | Таймеры «не менялся N минут», «с создания прошло», заметка-событие, «тег содержит», «последнее сообщение от» (~4 мин) | `node tools/checks/ticket-timers.cjs` |
 | SLA: время работы офиса, политики, сроки и пауза, результаты, фильтр «нарушено», правила «до срока / нарушен», статус Opened (~2,5 мин) | `node tools/checks/sla.cjs` |
+| Уведомления сотрудникам (колокольчик): правило «уведомить исполнителя», событие только адресату, «прочитано» | `node tools/checks/notifications.cjs` |
 | Цепочки правил: изменения от правил, защита от зацикливания, «не запускать от других правил» | `node tools/checks/chains.cjs` |
 | Почтовый канал: настройки и проверка входа на поддельные IMAP/SMTP | `node tools/checks/email.cjs` |
 | Импорт из Usedesk (тестовая MySQL: `docker compose --profile usedesk up -d usedesk-mysql`) | `node tools/checks/usedesk-import.cjs` |
@@ -95,7 +96,7 @@ Internal применяет миграции и DevSeed при старте; Pub
 ## 5. Скриншоты
 
 ```bash
-node tools/checks/shoot.cjs '/agents|agents' '/channels|channels' '/|inbox|collapse'   # путь|имя[|collapse — свернуть меню]
+node tools/checks/shoot.cjs '/agents|agents' '/channels|channels' '/|inbox|collapse'   # путь|имя[|collapse — свернуть меню | click:<aria-label> — нажать, например открыть колокольчик]
 node tools/checks/widget.cjs                                                          # виджет на тестовом сайте: закрыт, открыт, свёрнут
 ```
 

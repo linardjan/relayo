@@ -484,3 +484,18 @@ internal sealed class TicketSlaResultConfiguration : IEntityTypeConfiguration<Sl
         b.HasOne<Ticket>().WithMany().HasForeignKey(r => r.TicketId).OnDelete(DeleteBehavior.Cascade);
     }
 }
+
+internal sealed class AgentNotificationConfiguration : IEntityTypeConfiguration<Notifications.AgentNotification>
+{
+    public void Configure(EntityTypeBuilder<Notifications.AgentNotification> b)
+    {
+        b.HasKey(n => n.Id);
+        b.Property(n => n.Text).HasMaxLength(Notifications.AgentNotification.TextMaxLength);
+        b.Property(n => n.Source).HasMaxLength(Notifications.AgentNotification.SourceMaxLength);
+        // Колокольчик: последние уведомления сотрудника и непрочитанные.
+        b.HasIndex(n => new { n.UserId, n.CreatedAt });
+        b.HasIndex(n => new { n.UserId, n.ReadAt });
+        b.HasOne<Users.User>().WithMany().HasForeignKey(n => n.UserId).OnDelete(DeleteBehavior.Cascade);
+        b.HasOne<Ticket>().WithMany().HasForeignKey(n => n.TicketId).OnDelete(DeleteBehavior.Cascade);
+    }
+}

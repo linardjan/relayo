@@ -8,6 +8,7 @@ import { useAuth } from '../auth/AuthContext'
 import { AliasModal } from '../inbox/AliasModal'
 import { useInboxState } from '../inbox/InboxState'
 import { findLeaf, menu, visibleTo, type MenuNode } from './menu'
+import { NotificationBell } from './NotificationBell'
 
 const SIDER_BG = '#2b303a'
 const COLLAPSED_KEY = 'relayo:sider-collapsed'
@@ -113,7 +114,7 @@ export function AppLayout() {
           </div>
 
           {user && (
-            <div className="sider-user" style={collapsed ? { justifyContent: 'center', padding: '14px 0' } : undefined}>
+            <div className="sider-user" style={collapsed ? { justifyContent: 'center', padding: '14px 0', flexDirection: 'column' } : undefined}>
               <Tooltip title={collapsed ? user.fullName : undefined} placement="right">
                 <Avatar size={collapsed ? 36 : 44} style={{ background: '#e8424f', flexShrink: 0 }}>
                   {initials}
@@ -134,12 +135,16 @@ export function AppLayout() {
                     {user.alias ? t('user.aliasShort', { alias: user.alias }) : t('user.noAlias')} <EditOutlined />
                   </button>
                   <div>
+                    <NotificationBell collapsed={false} />
+                  </div>
+                  <div>
                     <button type="button" className="sider-link" onClick={() => void logout()}>
                       {t('user.logout')} <LogoutOutlined />
                     </button>
                   </div>
                 </div>
               )}
+              {collapsed && <NotificationBell collapsed />}
             </div>
           )}
 

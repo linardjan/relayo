@@ -392,7 +392,9 @@ function ActionEditor({ action, onChange }: { action: RuleAction; onChange: (a: 
           <Typography.Text type="secondary" style={{ fontSize: 12 }}>
             {action.type === 'add_note'
               ? t('rules.noteHelp')
-              : t('rules.messageHelp', {
+              : action.type === 'notify_assignee'
+                ? t('rules.notifyHelp')
+                : t('rules.messageHelp', {
                   menu: '{{button:Main menu}}',
                   link: '{{button:Open site;https://example.com}}',
                   interpolation: { escapeValue: false },

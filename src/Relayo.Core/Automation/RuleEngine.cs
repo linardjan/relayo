@@ -45,8 +45,10 @@ public sealed record AdminLinks(string? BaseUrl)
 }
 
 /// <param name="ReminderAt">Правило поставило напоминание: в это время его нужно проверить (отложенное сообщение).</param>
+/// <param name="Notifications">Уведомления сотрудникам (id): после сохранения — в колокольчик адресату.</param>
 public sealed record RuleRunResult(Guid TicketId, bool TicketChanged, IReadOnlyList<AutomatedMessage> Messages,
-    IReadOnlyList<RuleTimer> Timers, IReadOnlyList<RuleHttpRequest>? Requests = null, DateTimeOffset? ReminderAt = null)
+    IReadOnlyList<RuleTimer> Timers, IReadOnlyList<RuleHttpRequest>? Requests = null, DateTimeOffset? ReminderAt = null,
+    IReadOnlyList<Notifications.AgentNotification>? Notifications = null)
 {
     public static RuleRunResult Nothing(Guid ticketId) => new(ticketId, false, [], []);
 }
@@ -127,7 +129,7 @@ public sealed class RuleEngine(
         await tx.CommitAsync(ct);
         timers.AddRange(IdleTimersFor(rules, ticket, evt.TicketCreated, null));
         timers.AddRange(SlaTimersFor(rules, slaUpdate.Due));
-        return new RuleRunResult(ticket.Id, run.TicketChanged, run.Messages, timers, run.Requests, run.ReminderAt);
+        return new RuleRunResult(ticket.Id, run.TicketChanged, run.Messages, timers, run.Requests, run.ReminderAt, run.Notifications);
     }
 
     /// <summary>
@@ -214,7 +216,7 @@ public sealed class RuleEngine(
 
         await db.SaveChangesAsync(ct);
         await tx.CommitAsync(ct);
-        return new RuleRunResult(ticket.Id, run.TicketChanged, run.Messages, timers, run.Requests, run.ReminderAt);
+        return new RuleRunResult(ticket.Id, run.TicketChanged, run.Messages, timers, run.Requests, run.ReminderAt, run.Notifications);
     }
 
     /// <summary>
@@ -346,6 +348,24 @@ public sealed class RuleEngine(
                     }
                     run.Messages.Add(await AddNoteAsync(ticket, run.Context.ChatId, note, now, ct));
                     done.Add("add_note");
+                    break;
+
+                case "notify_assignee":
+                    if (ticket.AssigneeId is not { } assigneeId)
+                    {
+                        skipped.Add("notify_assignee: the ticket has no assignee");
+                        break;
+                    }
+                    var notice = RuleMatcher.Render(action.Value ?? string.Empty, await VariablesAsync(run, ct)).Trim();
+                    if (notice.Length == 0)
+                    {
+                        skipped.Add("notify_assignee: empty text");
+                        break;
+                    }
+                    var notification = new Notifications.AgentNotification(assigneeId, ticket.Id, notice, rule.Name, now);
+                    db.AgentNotifications.Add(notification);
+                    run.Notifications.Add(notification);
+                    done.Add("notify_assignee");
                     break;
 
                 case "set_vip":
@@ -560,6 +580,7 @@ public sealed class RuleEngine(
         {
             ["ticket.number"] = ticket.Number.ToString(System.Globalization.CultureInfo.InvariantCulture),
             ["ticket.url"] = links.TicketUrl(ticket.Id),
+            ["ticket.subject"] = ticket.Subject ?? string.Empty,
             ["client.name"] = run.Context.ClientName ?? string.Empty,
             ["client.id"] = client.ExternalClientId ?? string.Empty,
             ["operator.alias"] = agent?.Alias ?? string.Empty,
@@ -774,6 +795,8 @@ public sealed class RuleEngine(
         public List<AutomatedMessage> Messages { get; } = [];
 
         public List<RuleHttpRequest> Requests { get; } = [];
+
+        public List<Notifications.AgentNotification> Notifications { get; } = [];
 
         public IReadOnlyDictionary<string, string>? Variables { get; set; }
 

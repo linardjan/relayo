@@ -29,6 +29,8 @@ const pages = process.argv.slice(2)
     await page.goto(BASE + path)
     await page.waitForLoadState('networkidle')
     if (action === 'collapse') await page.getByLabel('Collapse or expand the menu').click()
+    // «click:Подпись» — нажать элемент с такой подписью (aria-label), например открыть всплывающее окно.
+    if (action?.startsWith('click:')) await page.getByLabel(action.slice(6)).first().click()
     await page.waitForTimeout(400)
     await page.screenshot({ path: `${OUT}/${name}.png`, fullPage: true })
     console.log('shot', name, page.url())

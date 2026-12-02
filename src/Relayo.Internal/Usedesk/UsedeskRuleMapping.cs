@@ -794,6 +794,14 @@ public static partial class UsedeskRuleMapping
             }
             case "reminders_clear":
                 return (new RuleAction("clear_reminder"), null);
+            case "user_message":
+            {
+                var (text, problem) = UserMessage(a.Value, lookups);
+                if (text is null)
+                    return (null, Unsupported(problem!));
+                notes.Add("Notification to the assignee: in the Relayo bell (not sent anywhere else); skipped if the ticket has no assignee");
+                return (new RuleAction("notify_assignee", text), null);
+            }
             case "update_sla_policy":
             {
                 var (policy, problem) = SlaPolicy(SlaPolicyValue(a.Value), lookups, notes);
@@ -808,7 +816,6 @@ public static partial class UsedeskRuleMapping
     {
         _ when type.StartsWith("ticket_field", StringComparison.Ordinal) => "custom fields are not in Relayo yet",
         "assign_free_agent" or "assign_next_agent" => "Relayo distributes only among agents who are online",
-        "user_message" => "notifications to agents are not in Relayo yet",
         "update_type" or "update_company" => "Relayo has no such action",
         _ => "Relayo has no such action",
     };
@@ -843,6 +850,85 @@ public static partial class UsedeskRuleMapping
             notes.Add($"SLA policy “{policy.Name}” is disabled or deleted: tickets do not get it");
         return (policy.Id.ToString(), null);
     }
+
+    /// <summary>
+    /// Переменные Usedesk ({{ticket_id}}, {{user_name}}, {{ticket_field__N}}…) и ссылки на тикет Usedesk → переменные
+    /// Relayo. Чего в Relayo нет — в <paramref name="unknown"/>, в тексте остаётся как есть.
+    /// </summary>
+    internal static string Variables(string s, UsedeskRuleLookups lookups, List<string> unknown)
+    {
+        var translated = TicketLink().Replace(s, "{ticket.url}");
+        translated = UsedeskVariable().Replace(translated, m =>
+        {
+            var name = (m.Groups[1].Success ? m.Groups[1] : m.Groups[2]).Value.ToLowerInvariant();
+            if (name.StartsWith(FieldPrefix, StringComparison.Ordinal))
+                return Field(name, lookups).Field is { } f ? $"{{field:{f.Id}}}" : Unknown(m.Value);
+            return name switch
+            {
+                "ticket_id" => "{ticket.number}",
+                "ticket_subject" => "{ticket.subject}",
+                "client_id" => "{client.id}",
+                "client_name" => "{client.name}",
+                "user_name" => "{operator.name}",
+                "user_email" => "{operator.email}",
+                "user_position" => "{operator.position}",
+                _ => Unknown(m.Value),
+            };
+        });
+        unknown.AddRange(Placeholders(translated));
+        return translated;
+
+        string Unknown(string v)
+        {
+            unknown.Add(v);
+            return v;
+        }
+    }
+
+    /// <summary>
+    /// Уведомление Usedesk (user_message): {"users":["current_assignee"],"subject":…,"message":"&lt;p&gt;…"} — уведомление
+    /// исполнителю в колокольчике Relayo. Тема — первой строкой, если это не просто тема тикета (её колокольчик и так
+    /// показывает). Другим получателям (сотрудникам, группам) — нет.
+    /// </summary>
+    internal static (string? Text, string? Problem) UserMessage(string? json, UsedeskRuleLookups lookups)
+    {
+        string? subject, message;
+        List<string> users;
+        try
+        {
+            using var doc = JsonDocument.Parse(json ?? string.Empty);
+            var root = doc.RootElement;
+            string? Str(string name) => root.TryGetProperty(name, out var p) && p.ValueKind == JsonValueKind.String ? p.GetString() : null;
+            subject = Str("subject");
+            message = Str("message");
+            users = root.TryGetProperty("users", out var u) && u.ValueKind == JsonValueKind.Array
+                ? u.EnumerateArray().Select(x => x.ToString()).ToList()
+                : [];
+        }
+        catch (JsonException)
+        {
+            return (null, "unknown notification format");
+        }
+        if (users is not ["current_assignee"])
+            return (null, $"Relayo notifies only the assignee, not {string.Join(", ", users.Select(Short))}");
+
+        var text = HtmlToText(message);
+        var title = HtmlToText(subject).ReplaceLineEndings(" ").Trim();
+        if (title.Length > 0 && !TicketSubjectOnly().IsMatch(title))
+            text = text.Length > 0 ? $"{title}\n{text}" : title;
+        if (text.Length == 0)
+            return (null, "empty notification");
+        var unknown = new List<string>();
+        text = Variables(text, lookups, unknown);
+        if (unknown.Count > 0)
+            return (null, $"no match in Relayo for {string.Join(", ", unknown.Distinct())}");
+        return text.Length > Core.Notifications.AgentNotification.TextMaxLength
+            ? (null, $"the text is longer than {Core.Notifications.AgentNotification.TextMaxLength} characters")
+            : (text, null);
+    }
+
+    [GeneratedRegex(@"^\{\{\s*ticket_subject\s*\}\}$")]
+    private static partial Regex TicketSubjectOnly();
 
     /// <summary>Статус Usedesk (ticket_statuses.id) → наш; несколько статусов Usedesk сходятся в один — с оговоркой.</summary>
     internal static (TicketStatus? Status, string? Problem) Status(string? value, List<string> notes)
@@ -1206,33 +1292,7 @@ public static partial class UsedeskRuleMapping
             return (null, $"calls the Usedesk API ({host}), which stops working after the move: do it with Relayo actions");
 
         var unknown = new List<string>();
-        string Translate(string s)
-        {
-            var translated = TicketLink().Replace(s, "{ticket.url}");
-            translated = UsedeskVariable().Replace(translated, m =>
-            {
-                var name = (m.Groups[1].Success ? m.Groups[1] : m.Groups[2]).Value.ToLowerInvariant();
-                if (name.StartsWith(FieldPrefix, StringComparison.Ordinal))
-                    return Field(name, lookups).Field is { } f ? $"{{field:{f.Id}}}" : Unknown(m.Value);
-                return name switch
-                {
-                    "ticket_id" => "{ticket.number}",
-                    "client_id" => "{client.id}",
-                    "client_name" => "{client.name}",
-                    "user_name" => "{operator.name}",
-                    "user_email" => "{operator.email}",
-                    "user_position" => "{operator.position}",
-                    _ => Unknown(m.Value),
-                };
-            });
-            unknown.AddRange(Placeholders(translated));
-            return translated;
-        }
-        string Unknown(string v)
-        {
-            unknown.Add(v);
-            return v;
-        }
+        string Translate(string s) => Variables(s, lookups, unknown);
 
         var config = new HttpRequestConfig(Guid.NewGuid(), type == "get_query" ? "GET" : "POST", Translate(url),
             headers?.Select(Translate).ToList(), body?.ToDictionary(p => p.Key, p => Translate(p.Value)));

@@ -216,6 +216,8 @@ if (settings.Redis is { } redis)
         o.Configuration.ChannelPrefix = RedisChannel.Literal(RedisSettings.KeyPrefix + "signalr");
     });
 builder.Services.AddSingleton<OperatorNotifier>();
+// Адресные события (уведомление исполнителю): пользователь подключения — claim «sub» токена.
+builder.Services.AddSingleton<Microsoft.AspNetCore.SignalR.IUserIdProvider, SubjectUserIdProvider>();
 
 // gRPC для публичного сервиса
 builder.Services.AddSingleton<InternalKeyInterceptor>();
@@ -256,6 +258,7 @@ app.MapGroup("/api")
     .MapClientEndpoints()
     .MapSettingsEndpoints()
     .MapAutomationEndpoints()
+    .MapNotificationEndpoints()
     .RequireLocalPort(settings.HttpPort);
 app.MapWhatsAppGatewayEndpoints()
     .RequireLocalPort(settings.HttpPort);

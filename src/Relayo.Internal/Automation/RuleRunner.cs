@@ -125,6 +125,15 @@ public sealed class RuleRunner(IServiceScopeFactory scopes)
             foreach (var r in requests)
                 await bus.PublishAsync(new SendRuleHttpRequest(r.RuleName, r.TicketNumber, r.ProtectedRequest));
         }
+        // Уведомления сотрудникам — в колокольчик адресату (уже сохранены вместе с остальным).
+        if (result.Notifications is { Count: > 0 } notifications)
+        {
+            var notifier = services.GetRequiredService<OperatorNotifier>();
+            var service = services.GetRequiredService<Relayo.Core.Notifications.AgentNotificationService>();
+            foreach (var n in notifications)
+                if (await service.GetAsync(n.Id, ct) is { } view)
+                    await notifier.NotificationAsync(n.UserId, view);
+        }
         if (!result.TicketChanged && result.Messages.Count == 0)
             return;
         var widgets = services.GetRequiredService<WidgetEvents>();

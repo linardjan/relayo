@@ -242,4 +242,67 @@ public class UsedeskImportRunTests
     [InlineData("a", "none", false)]
     public void Field_value_comparison(string? actual, string expected, bool result) =>
         Assert.Equal(result, RuleMatcher.FieldValueIs(actual, expected));
+
+    [Fact]
+    public void Rocket_chat_notification_is_an_http_request_with_the_relayo_ticket_link()
+    {
+        // Уведомление в Rocket.Chat (входящий вебхук) — POST из правила; ссылка на тикет Usedesk → на тикет Relayo.
+        const string value = """
+            {
+                "url": "https://rocketchat.example.com/hooks/0123456789abcdef01234567/EXAMPLE_WEBHOOK_TOKEN",
+                "data": {
+                    "roomId": "abcdef0123456789abcdef01",
+                    "text": "New ticket\nhttps://usedesk.example.com/tickets/{{ticket_id}}"
+                }
+            }
+            """;
+        var m = UsedeskRuleMapping.Rule(Trigger([new("and", "message_from_client", null, null, null)],
+            actions: [new(1, "post_query", value, null)]), Lookups);
+
+        Assert.True(m.Complete, string.Join("; ", m.Missing));
+        var action = Assert.Single(m.Input.Definition.Actions);
+        Assert.Equal("http_request", action.Type);
+        var config = HttpRequestConfig.Parse(action.Value)!;
+        Assert.Equal("POST", config.Method);
+        Assert.Equal("https://rocketchat.example.com/hooks/0123456789abcdef01234567/EXAMPLE_WEBHOOK_TOKEN", config.Url);
+        Assert.Equal("abcdef0123456789abcdef01", config.Body!["roomId"]);
+        Assert.Equal("New ticket\n{ticket.url}", config.Body["text"]);
+    }
+
+    private static RuleMapping Notify(string value) => UsedeskRuleMapping.Rule(Trigger([new("and", "last_client_commented_at", "datetime_more_than", "1д", null)],
+        actions: [new(1, "update_priority", "urgent", null), new(2, "user_message", value, null)]), Lookups);
+
+    [Fact]
+    public void User_message_to_the_assignee_is_a_bell_notification()
+    {
+        // Как на проде: все 74 правила — «поднять приоритет и уведомить исполнителя».
+        var m = Notify("""{"users":["current_assignee"],"subject":"{{ticket_subject}}","message":"<p>Клиент ожидает ответа больше 1 дня.</p>"}""");
+
+        Assert.True(m.Complete, string.Join("; ", m.Missing));
+        Assert.Equal([new RuleAction("set_priority", "Urgent"), new RuleAction("notify_assignee", "Клиент ожидает ответа больше 1 дня.")],
+            m.Input.Definition.Actions);
+        Assert.Contains(m.Notes, n => n.Contains("bell"));
+    }
+
+    [Fact]
+    public void User_message_with_own_subject_and_variables()
+    {
+        var m = Notify("""{"users":["current_assignee"],"subject":"Срочно","message":"<p>Тикет {{ticket_id}}: {{ticket_subject}}</p><p>https://secure.usedesk.ru/tickets/{{ticket_id}}</p>"}""");
+
+        Assert.True(m.Complete, string.Join("; ", m.Missing));
+        Assert.Equal("Срочно\nТикет {ticket.number}: {ticket.subject}\n{ticket.url}", m.Input.Definition.Actions[1].Value);
+    }
+
+    [Theory]
+    [InlineData("""{"users":["123"],"message":"Hi"}""", "notifies only the assignee")]
+    [InlineData("""{"users":["current_assignee"],"message":"<p></p>"}""", "empty notification")]
+    [InlineData("""{"users":["current_assignee"],"message":"{{client_balance}}"}""", "no match in Relayo for {{client_balance}}")]
+    [InlineData("not json", "unknown notification format")]
+    public void User_message_that_cannot_be_imported(string value, string problem)
+    {
+        var m = Notify(value);
+
+        Assert.False(m.Complete);
+        Assert.Contains(problem, m.Missing[0]);
+    }
 }

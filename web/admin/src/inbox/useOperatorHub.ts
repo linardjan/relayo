@@ -1,6 +1,10 @@
 import { useEffect, useRef } from 'react'
+import { App as AntApp } from 'antd'
 import { HttpTransportType, HubConnectionBuilder, LogLevel } from '@microsoft/signalr'
 import { useQueryClient } from '@tanstack/react-query'
+import { useTranslation } from 'react-i18next'
+import { useNavigate } from 'react-router'
+import { notificationsKey, type AgentNotification } from '../api/notifications'
 import { getAccessToken, refreshSession } from '../api/client'
 import type { OperatorMessage, TicketDetails, TicketSummary } from '../api/tickets'
 import { ticketFieldsKey } from './TicketFields'
@@ -16,6 +20,12 @@ export function useOperatorHub(onTicketChanged?: TicketChangedHandler) {
   const queryClient = useQueryClient()
   const handler = useRef(onTicketChanged)
   handler.current = onTicketChanged
+  // Всплывающее уведомление сотруднику: из обработчика события, поэтому через ref (подключение одно на всё время).
+  const { notification } = AntApp.useApp()
+  const { t } = useTranslation()
+  const navigate = useNavigate()
+  const toast = useRef({ notification, t, navigate })
+  toast.current = { notification, t, navigate }
 
   useEffect(() => {
     const hub = new HubConnectionBuilder()
@@ -62,6 +72,23 @@ export function useOperatorHub(onTicketChanged?: TicketChangedHandler) {
               }
             : c,
         ),
+      })
+    })
+
+    // Уведомление этому сотруднику (правило «уведомить исполнителя»): колокольчик и всплывающее окно.
+    hub.on('notification', (n: AgentNotification) => {
+      void queryClient.invalidateQueries({ queryKey: notificationsKey })
+      const { notification, t, navigate } = toast.current
+      notification.info({
+        key: n.id,
+        title: n.ticketNumber != null ? t('notifications.toastTitle', { number: n.ticketNumber }) : t('notifications.title'),
+        description: n.text,
+        placement: 'bottomRight',
+        duration: 10,
+        onClick: () => {
+          notification.destroy(n.id)
+          if (n.ticketId) navigate(`/requests/${n.ticketId}`)
+        },
       })
     })
 

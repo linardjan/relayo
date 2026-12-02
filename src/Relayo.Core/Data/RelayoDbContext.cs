@@ -79,6 +79,8 @@ public sealed class RelayoDbContext(DbContextOptions<RelayoDbContext> options) :
 
     public DbSet<Sla.TicketSlaResult> TicketSlaResults => Set<Sla.TicketSlaResult>();
 
+    public DbSet<Notifications.AgentNotification> AgentNotifications => Set<Notifications.AgentNotification>();
+
     protected override void OnModelCreating(ModelBuilder modelBuilder) =>
         modelBuilder.ApplyConfigurationsFromAssembly(typeof(RelayoDbContext).Assembly);
 }

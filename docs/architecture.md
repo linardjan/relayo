@@ -137,7 +137,7 @@ Relayo.Public не ссылается на Relayo.Core. Это проверяе�
 | Relayo.Internal → RabbitMQ → Relayo.Public | AMQP | Отдельный пользователь RabbitMQ у публичного сервиса | Новые сообщения для открытых виджетов (`WidgetMessagePublished`, с кнопками автоответа) |
 | Relayo.Public → RabbitMQ → Relayo.Internal | AMQP | То же | Служебное `PublicServiceStarted` (экземпляр запустился) |
 | Relayo.Internal ↔ Redis | RESP (TCP 6379), можно TLS | Пароль `REDIS_PASSWORD` | Лимиты, аренды, SignalR backplane, сброс кэша ботов |
-| Браузер оператора → админка → Relayo.Internal | HTTPS, WebSocket (SignalR `/hubs/operators`, сразу WebSocket без negotiate) | JWT (15 минут) + refresh-cookie (`Secure`, `HttpOnly`, `SameSite=Strict`), лимит попыток входа | API админки и события для операторов |
+| Браузер оператора → админка → Relayo.Internal | HTTPS, WebSocket (SignalR `/hubs/operators`, сразу WebSocket без negotiate) | JWT (15 минут) + refresh-cookie (`Secure`, `HttpOnly`, `SameSite=Strict`), лимит попыток входа | API админки и события для операторов: тикеты и сообщения — всем, уведомления колокольчика (`notification`, правило «уведомить исполнителя») — только адресату (`Clients.User`, пользователь — claim `sub`, `SubjectUserIdProvider`) |
 | Relayo.Internal → MS SQL | TDS (TCP 1433) | Логин SQL Server, шифрование соединения обязательно | Все данные |
 | Relayo.Internal → api.telegram.org | HTTPS (можно через прокси) | Токен бота в адресе; в логах и трассировке маскируется | Сообщения и обновления Telegram |
 | Telegram → Relayo.Public | HTTPS (вебхук) | Секрет вебхука в заголовке, проверяет Relayo.Internal | Входящие сообщения |

@@ -157,7 +157,7 @@ public static partial class RuleMatcher
     public static readonly IReadOnlyList<string> Variables =
     [
         "client.name", "client.id", "operator.alias", "operator.name", "operator.email", "operator.position",
-        "ticket.number", "ticket.url",
+        "ticket.number", "ticket.url", "ticket.subject",
     ];
 
     /// <summary>Подставляет переменные в текст автоответа: {client.name}, {operator.alias}, {ticket.number}.</summary>

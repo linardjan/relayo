@@ -151,6 +151,7 @@ export const actionTypes: { type: string; value: ValueKind }[] = [
   { type: 'unassign', value: 'None' },
   { type: 'close_ticket', value: 'None' },
   { type: 'add_note', value: 'Text' },
+  { type: 'notify_assignee', value: 'Text' },
   { type: 'set_vip', value: 'Boolean' },
   { type: 'assign_least_busy', value: 'Agents' },
   { type: 'assign_round_robin', value: 'Agents' },

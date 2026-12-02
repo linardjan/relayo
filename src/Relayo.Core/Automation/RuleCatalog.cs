@@ -131,6 +131,8 @@ public static class RuleCatalog
         new("close_ticket", RuleValueKind.None),
         // Внутренняя заметка в тикете: видят только сотрудники.
         new("add_note", RuleValueKind.Text),
+        // Уведомление исполнителю в админке (колокольчик), user_message в Usedesk. Нет исполнителя — не отправляется.
+        new("notify_assignee", RuleValueKind.Text),
         new("set_vip", RuleValueKind.Boolean),
         // Распределение среди тех, кто в сети: наименее загруженному (меньше открытых тикетов) или следующему по кругу.
         new("assign_least_busy", RuleValueKind.Agents),
