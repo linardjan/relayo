@@ -240,9 +240,7 @@ public sealed class UsedeskImportService(
             var details = c.ImapHost is null
                 ? $"{address} · {c.IncomingConnection}"
                 : $"{address} · IMAP {c.ImapHost}:{c.ImapPort} · SMTP {c.SmtpHost}:{c.SmtpPort}";
-            IReadOnlyList<string> notes = c.Deleted ? ["Deleted in Usedesk: imported disabled for the history"]
-                : mapped.Input is { IsEnabled: true } ? ["Check the connection on the channel page after the import"]
-                : mapped.Notes;
+            IReadOnlyList<string> notes = c.Deleted ? ["Deleted in Usedesk: imported disabled for the history"] : mapped.Notes;
             return new UsedeskPreviewRow(c.Id, c.Name, details, c.Deleted, Get(emails, c.Id), mapped.Problem, notes);
         }).ToList();
 

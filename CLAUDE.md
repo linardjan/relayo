@@ -1,6 +1,6 @@
 # Relayo — заметки для Claude
 
-Система поддержки, заменяющая Usedesk: операторы отвечают клиентам из веб-виджета и Telegram (WhatsApp позже).
+Система поддержки, заменяющая Usedesk: операторы отвечают клиентам из веб-виджета, Telegram, WhatsApp и почты.
 ТЗ — [relayo-tz.md](relayo-tz.md), устройство — [docs/architecture.md](docs/architecture.md),
 развёртывание — [docs/deployment.md](docs/deployment.md), запуск для разработки — [README.md](README.md),
 перенос из Usedesk (таблицы, сопоставление, недостающие столбцы) — [docs/usedesk-migration.md](docs/usedesk-migration.md).
@@ -13,8 +13,8 @@
 
 | Где | Что |
 |---|---|
-| `src/Relayo.Core` | Домен и EF Core (MS SQL Server, snake_case). Папки по областям: `Conversations`, `Clients`, `Channels`, `Sites` (виджеты и их `WidgetOptions`), `Files` (вложения), `Fields` (доп. поля тикета), `Users`, `Directory` (LDAP), `Automation` (правила), `Auth`, `Security`, `Data` (конфигурации, миграции, DevSeed, `DbLocks`) |
-| `src/Relayo.Internal` | Внутренний сервис: API админки `:5100` (`Api/*Endpoints.cs`), gRPC `:5101` для Public, SignalR `OperatorHub`, Wolverine-обработчики, Telegram (`Channels/Telegram`), почта (`Channels/Email`: проверка ящика и приём писем `EmailPollingService`), правила (`Automation/RuleRunner.cs`), S3 (`Storage`), временный импорт из Usedesk (`Usedesk`, MySQL) |
+| `src/Relayo.Core` | Домен и EF Core (MS SQL Server, snake_case). Папки по областям: `Conversations`, `Clients`, `Channels`, `Sites` (виджеты и их `WidgetOptions`), `Files` (вложения), `Fields` (доп. поля тикета), `Tags`, `Sla` (политики и сроки), `Company` (часовой пояс, рабочее время), `Notifications` (колокольчик), `Users`, `Directory` (LDAP), `Automation` (правила), `Auth`, `Security`, `Data` (конфигурации, миграции, DevSeed, `DbLocks`) |
+| `src/Relayo.Internal` | Внутренний сервис: API админки `:5100` (`Api/*Endpoints.cs`), gRPC `:5101` для Public, SignalR `OperatorHub`, Wolverine-обработчики, Telegram (`Channels/Telegram`), почта (`Channels/Email`: проверка ящика, приём писем `EmailPollingService`, ответы `EmailOutbox`), правила (`Automation/RuleRunner.cs`), S3 (`Storage`), временный импорт из Usedesk (`Usedesk`, MySQL) |
 | `src/Relayo.Public` | Публичный сервис `:5200`: API виджета, `WidgetHub`, вебхук Telegram. **Без доступа к БД** — всё через gRPC к Internal (это проверяет `ArchitectureTests`) |
 | `src/Relayo.WhatsApp` | Шлюз WhatsApp на Node.js (Baileys, протокол WhatsApp Web) `:5400`: номера по QR-коду, входящие → `POST /api/whatsapp-gateway/...` Internal, ответы ← очередь `whatsapp-outgoing`. Ключ `WHATSAPP_GATEWAY_KEY`, сессии в `sessions/` (не коммитить). Один экземпляр |
 | `src/Relayo.Contracts` | `Protos/internal_gateway.proto` и сообщения шины |

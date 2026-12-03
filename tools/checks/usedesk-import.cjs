@@ -115,8 +115,9 @@ const db = (sql) => execFileSync('node', [path.join(__dirname, 'db.cjs'), sql], 
     check('channels need a site', noSite.status === 400, String(noSite.status))
     const mail = await call('POST', '/usedesk/import', { kind: 'Email', ids: [10, 15], siteId })
     check('mailbox and internal mailbox imported', mail.body?.imported === 2 && !mail.body.skipped.length, JSON.stringify(mail.body))
-    const mailRow = db("SELECT imap_email, imap_host, imap_port, imap_security, smtp_port, smtp_security, quoting, imap_protected_password FROM email_channels WHERE usedesk_channel_id = 10")
-    check('mailbox settings mapped', mailRow.startsWith('support@example.test|imap.example.test|993|Ssl|587|StartTls|SendToClient|') && !mailRow.includes('fake-imap-password'), mailRow)
+    const mailRow = db("SELECT imap_email, imap_host, imap_port, imap_security, smtp_port, smtp_security, quoting, is_enabled, imap_protected_password FROM email_channels WHERE usedesk_channel_id = 10")
+    // Выключенным, как боты: до дня переключения ящик читает Usedesk
+    check('mailbox settings mapped, imported disabled', /^support@example\.test\|imap\.example\.test\|993\|Ssl\|587\|StartTls\|SendToClient\|(f|false|0)\|/.test(mailRow) && !mailRow.includes('fake-imap-password'), mailRow)
     // Внутренний ящик: адрес есть, серверов и паролей нет — выключен и «не настроен»; включить нельзя, проверку не запустить
     const innerView = (await call('GET', '/email-channels')).body.find((c) => c.imap.email === 'inner@example.test')
     check('internal mailbox: disabled, not configured', innerView && !innerView.isEnabled && !innerView.isConfigured && innerView.imap.host === ''

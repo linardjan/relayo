@@ -108,10 +108,12 @@ public static partial class UsedeskMapping
 
     /// <summary>
     /// Почтовый канал Usedesk → настройки Relayo. Переносится любой ящик с адресом (решение пользователя: на каналы
-    /// ссылаются правила и история тикетов), но включённым — только тот, у которого оба подключения IMAP / SMTP с
-    /// паролями открытым текстом. Остальные — выключенными, с тем, что известно (адрес, сервер, порт, шифрование):
-    /// внутренний ящик Usedesk, Gmail и Microsoft 365 (вход через Google / Microsoft не переносится), пароль,
-    /// зашифрованный Laravel, или его нет. Что ввести на странице канала — в <see cref="EmailChannelMapping.Notes"/>.
+    /// ссылаются правила и история тикетов), всегда выключенным, как Telegram-боты (решение пользователя 03.12.2026):
+    /// до дня переключения ящик читает Usedesk, а Relayo с перенесёнными правилами отвечал бы клиентам вторым
+    /// автоответом. Ящик с паролями IMAP / SMTP открытым текстом переносится настроенным — его остаётся включить;
+    /// остальные — «не настроенными», с тем, что известно (адрес, сервер, порт, шифрование): внутренний ящик Usedesk,
+    /// Gmail и Microsoft 365 (вход через Google / Microsoft не переносится), пароль, зашифрованный Laravel, или его нет.
+    /// Что сделать на странице канала — в <see cref="EmailChannelMapping.Notes"/>.
     /// </summary>
     public static EmailChannelMapping EmailChannel(UsedeskChannel c, Guid siteId)
     {
@@ -151,15 +153,15 @@ public static partial class UsedeskMapping
             // Удалённый в Usedesk ящик — выключенным, для истории: Relayo не будет забирать из него почту.
             c.Deleted ? DeletedName(name, Core.Channels.EmailChannel.NameMaxLength) : name,
             siteId,
-            IsEnabled: !c.Deleted && configured,
+            IsEnabled: false,
             ForwardCreatesTicket: false,
             c.Quotes ? EmailQuoting.SendToClient : EmailQuoting.DoNotSend,
             imap,
             smtp);
-        // У удалённого ящика подсказки, что ввести, не нужны: он перенесён только для истории.
-        List<string> notes = configured || c.Deleted
-            ? []
-            : ["Imported disabled: enter the missing settings on the channel page, then enable it", .. reasons];
+        // У удалённого ящика подсказки не нужны: он перенесён только для истории.
+        List<string> notes = c.Deleted ? []
+            : configured ? ["Imported disabled: enable it on the channel page on the switchover day (until then Usedesk reads the mailbox)"]
+            : ["Imported disabled: enter the missing settings on the channel page, then enable it on the switchover day", .. reasons];
         return new(input, null, notes);
     }
 

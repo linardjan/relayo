@@ -48,8 +48,9 @@ public class UsedeskMappingTests
         var (input, problem, notes) = UsedeskMapping.EmailChannel(Mail(), site);
         Assert.Null(problem);
         Assert.NotNull(input);
-        Assert.True(input.IsEnabled);
-        Assert.Empty(notes);
+        // Выключенным, как боты: до дня переключения ящик читает Usedesk.
+        Assert.False(input.IsEnabled);
+        Assert.Contains(notes, n => n.Contains("switchover day"));
         Assert.Equal(site, input.SiteId);
         Assert.Equal(EmailQuoting.SendToClient, input.Quoting);
         Assert.Equal(("support@example.test", "imap.example.test", 993, MailSecurity.Ssl, "fake-imap-password"),

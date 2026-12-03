@@ -47,6 +47,9 @@ docker compose up -d
 # С тестовым AD (Samba):
 docker compose --profile ad up -d
 docker compose exec samba sh /seed/seed.sh   # папка Support и тестовые операторы
+# С тестовым почтовым сервером (GreenMail) и тестовой базой Usedesk (MySQL) — по необходимости:
+docker compose --profile mail up -d mail
+docker compose --profile usedesk up -d usedesk-mysql
 
 # 3. Виджет (публичный сервис раздаёт собранный файл)
 cd web/widget && npm install && npm run build && cd ../..
@@ -138,6 +141,18 @@ cd src/Relayo.WhatsApp && npm install && npm run dev
 Без телефона: `node tools/checks/whatsapp-gateway.cjs` проверяет всё это с поддельным шлюзом (настоящий на это время
 остановить: порт 5400).
 
+## Проверка почты
+
+1. Запустите тестовый почтовый сервер: `docker compose --profile mail up -d mail`. Для быстрых проверок в `.env` —
+   `EMAIL_POLL_SECONDS=5` (по умолчанию ящик читается раз в 30 секунд), после изменения перезапустите Internal.
+2. В админке: «Channels → Add channel → Email». Адрес `support@relayo.test` для обоих соединений, пароль
+   `TEST_MAIL_PASSWORD`, сервер `localhost`, IMAP — порт 3143, SMTP — 3025, без шифрования. «Save» проверит вход.
+3. Отправьте письмо на `support@relayo.test` через SMTP `localhost:3025` (любым клиентом или скриптом): появится
+   тикет с темой письма. Ответ оператора уйдёт письмом; посмотреть его можно в REST API GreenMail:
+   `http://localhost:8083/api/user/<адрес клиента>/messages/`.
+
+Всё это и больше (цепочки, копия, цитата, автоответы) проверяет `node tools/checks/email-receive.cjs` (около 2 минут).
+
 ## Полезные адреса
 
 | Что | Адрес |
@@ -148,6 +163,7 @@ cd src/Relayo.WhatsApp && npm install && npm run dev
 | RabbitMQ | http://localhost:15672 (`RABBITMQ_USER` / `RABBITMQ_PASSWORD`) |
 | Консоль S3 (RustFS) | http://localhost:9001 (`MINIO_ROOT_USER` / `MINIO_ROOT_PASSWORD`) |
 | Готовность сервисов | http://localhost:5100/health/ready, http://localhost:5200/health/ready |
+| Письма тестового почтового сервера (профиль `mail`) | http://localhost:8083/api/user/<адрес>/messages/ |
 
 ## Разработка
 
